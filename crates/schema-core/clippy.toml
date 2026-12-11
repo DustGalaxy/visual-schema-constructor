@@ -1,0 +1,19 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+
+disallowed-types = [
+    { path = "std::fs::File", reason = "schema-core must remain pure and WASM-compatible (no filesystem access)" },
+    { path = "std::net::TcpStream", reason = "schema-core must remain pure and WASM-compatible (no network access)" },
+    { path = "std::net::TcpListener", reason = "schema-core must remain pure and WASM-compatible (no network access)" },
+    { path = "std::net::UdpSocket", reason = "schema-core must remain pure and WASM-compatible (no network access)" },
+    { path = "std::process::Command", reason = "schema-core must remain pure and WASM-compatible (no subprocesses)" },
+]
+
+disallowed-methods = [
+    { path = "std::fs::read", reason = "schema-core must remain pure and WASM-compatible" },
+    { path = "std::fs::read_to_string", reason = "schema-core must remain pure and WASM-compatible" },
+    { path = "std::fs::write", reason = "schema-core must remain pure and WASM-compatible" },
+    { path = "std::env::var", reason = "schema-core must remain pure and deterministic" },
+    { path = "std::env::vars", reason = "schema-core must remain pure and deterministic" },
+    { path = "std::time::SystemTime::now", reason = "schema-core must remain pure and deterministic" },
+]

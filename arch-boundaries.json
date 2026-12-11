@@ -1,0 +1,36 @@
+{
+  "crates": {
+    "schema-core": {
+      "allowed_workspace_deps": [],
+      "forbidden_deps": ["tokio", "axum", "sqlx", "reqwest", "openssl", "wasm-bindgen"]
+    },
+    "schema-wasm": {
+      "allowed_workspace_deps": ["schema-core"],
+      "forbidden_deps": ["tokio", "axum", "sqlx", "reqwest", "openssl"]
+    },
+    "api-server": {
+      "allowed_workspace_deps": ["schema-core"],
+      "forbidden_deps": ["wasm-bindgen"]
+    },
+    "drift-monitor": {
+      "allowed_workspace_deps": ["schema-core"],
+      "forbidden_deps": ["wasm-bindgen", "axum", "sqlx"]
+    },
+    "schemaorg-indexer": {
+      "allowed_workspace_deps": ["schema-core"],
+      "forbidden_deps": ["axum", "sqlx", "tokio"]
+    },
+    "arch-check": {
+      "allowed_workspace_deps": [],
+      "forbidden_deps": []
+    }
+  },
+  "modules": {
+    "domain": [],
+    "normalize": ["domain"],
+    "merge": ["domain", "normalize"],
+    "validate": ["domain", "normalize", "merge"],
+    "emit": ["domain", "validate"],
+    "lib": ["domain", "normalize", "merge", "validate", "emit"]
+  }
+}

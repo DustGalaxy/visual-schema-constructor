@@ -1,0 +1,35 @@
+[graph]
+all-features = false
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MPL-2.0",
+    "Unicode-3.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+    { name = "sqlx", wrappers = ["api-server"] },
+    { name = "tokio", wrappers = ["api-server", "drift-monitor"] },
+    { name = "axum", wrappers = ["api-server"] },
+    { name = "reqwest", wrappers = ["drift-monitor", "api-server"] },
+    { name = "openssl", wrappers = ["api-server", "drift-monitor"] },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

@@ -1,0 +1,163 @@
+use serde_json::Value;
+use url::Url;
+
+use crate::domain::{AllowedHost, CoreError, NormalizedUrl};
+
+/// Normalizes a URL, resolving relative `/path` against `base_host` if provided,
+/// stripping `utm_*` and tracking parameters while preserving pagination parameters.
+pub fn normalize_url_with_base(
+    raw: &str,
+    base_host: Option<&AllowedHost>,
+) -> Result<NormalizedUrl, CoreError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::InvalidUrl("empty URL".to_string()));
+    }
+
+    let lower_prefix = trimmed
+        .get(..8)
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+
+    if lower_prefix.starts_with("http://") || lower_prefix.starts_with("https://") {
+        NormalizedUrl::try_new(trimmed)
+    } else if trimmed.starts_with('/') {
+        let host = base_host.ok_or_else(|| {
+            CoreError::InvalidUrl(format!("relative URL '{trimmed}' requires base_host"))
+        })?;
+        let base = Url::parse(&format!("https://{}", host.as_ref()))
+            .map_err(|e| CoreError::InvalidUrl(e.to_string()))?;
+        let joined = base
+            .join(trimmed)
+            .map_err(|e| CoreError::InvalidUrl(e.to_string()))?;
+        NormalizedUrl::try_new(joined.as_str())
+    } else {
+        Err(CoreError::InvalidUrl(format!(
+            "unsupported URL format: '{trimmed}'"
+        )))
+    }
+}
+
+/// Normalizes a phone number to E.164 (`+` followed by 7..=15 digits).
+pub fn normalize_phone_e164(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let digits: String = trimmed.chars().filter(|c| c.is_ascii_digit()).collect();
+    if (7..=15).contains(&digits.len()) {
+        Some(format!("+{digits}"))
+    } else {
+        None
+    }
+}
+
+/// Parses a numeric price from JSON `Number` or `String` (handles spaces and comma decimals).
+pub fn normalize_price(val: &Value) -> Option<f64> {
+    match val {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => {
+            let cleaned = s.trim().replace([' ', '\u{00a0}'], "").replace(',', ".");
+            cleaned.parse::<f64>().ok()
+        }
+        _ => None,
+    }
+}
+
+/// Normalizes currency code to uppercase 3-letter ISO 4217.
+pub fn normalize_currency_iso4217(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().to_ascii_uppercase();
+    if trimmed.len() == 3 && trimmed.chars().all(|c| c.is_ascii_alphabetic()) {
+        Some(trimmed)
+    } else {
+        None
+    }
+}
+
+/// Validates and normalizes basic ISO 8601 date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS...`).
+pub fn normalize_date_iso8601(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if s.len() < 10 {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    let is_date = bytes[0..4].iter().all(|b| b.is_ascii_digit())
+        && bytes[4] == b'-'
+        && bytes[5..7].iter().all(|b| b.is_ascii_digit())
+        && bytes[7] == b'-'
+        && bytes[8..10].iter().all(|b| b.is_ascii_digit());
+    if !is_date {
+        return None;
+    }
+    if s.len() == 10 || bytes[10] == b'T' || bytes[10] == b' ' {
+        Some(if s.len() > 10 && bytes[10] == b' ' {
+            let mut normalized = s.to_string();
+            normalized.replace_range(10..11, "T");
+            normalized
+        } else {
+            s.to_string()
+        })
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phone_e164_normalizes_and_validates_length() {
+        assert_eq!(
+            normalize_phone_e164("+38 (050) 123-45-67"),
+            Some("+380501234567".to_string())
+        );
+        assert_eq!(
+            normalize_phone_e164("380501234567"),
+            Some("+380501234567".to_string())
+        );
+        assert_eq!(
+            normalize_phone_e164("1234567"),
+            Some("+1234567".to_string())
+        );
+        assert_eq!(
+            normalize_phone_e164("123456789012345"),
+            Some("+123456789012345".to_string())
+        );
+        assert_eq!(normalize_phone_e164("123456"), None);
+        assert_eq!(normalize_phone_e164("1234567890123456"), None);
+        assert_eq!(normalize_phone_e164(""), None);
+    }
+
+    #[test]
+    fn currency_iso4217_validates_three_alpha() {
+        assert_eq!(normalize_currency_iso4217(" usd "), Some("USD".to_string()));
+        assert_eq!(normalize_currency_iso4217("US"), None);
+        assert_eq!(normalize_currency_iso4217("123"), None);
+        assert_eq!(normalize_currency_iso4217("US1"), None);
+    }
+
+    #[test]
+    fn date_iso8601_validates_and_normalizes_space_separator() {
+        assert_eq!(
+            normalize_date_iso8601("2026-12-11"),
+            Some("2026-12-11".to_string())
+        );
+        assert_eq!(
+            normalize_date_iso8601("2026-12-11 14:30:00Z"),
+            Some("2026-12-11T14:30:00Z".to_string())
+        );
+        assert_eq!(
+            normalize_date_iso8601("2026-12-11T14:30:00+02:00"),
+            Some("2026-12-11T14:30:00+02:00".to_string())
+        );
+        assert_eq!(normalize_date_iso8601("2026/12/11"), None);
+        assert_eq!(normalize_date_iso8601("2026-12-1"), None);
+        assert_eq!(normalize_date_iso8601("2026-12-11X14:00"), None);
+        assert_eq!(normalize_date_iso8601("abcd-12-11"), None);
+        assert_eq!(normalize_date_iso8601("2026-ab-11"), None);
+        assert_eq!(normalize_date_iso8601("2026-12-ab"), None);
+        assert_eq!(normalize_date_iso8601("2026.12-11"), None);
+        assert_eq!(normalize_date_iso8601("2026-12.11"), None);
+    }
+}

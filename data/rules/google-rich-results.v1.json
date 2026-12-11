@@ -1,0 +1,41 @@
+{
+  "version": "1.0.0",
+  "types": {
+    "Organization": {
+      "required": ["name", "url"],
+      "recommended": ["logo", "sameAs", "contactPoint"]
+    },
+    "LocalBusiness": {
+      "required": ["name", "address"],
+      "recommended": ["telephone", "url", "openingHoursSpecification", "geo", "priceRange", "image"]
+    },
+    "WebSite": {
+      "required": ["name", "url"],
+      "recommended": ["potentialAction", "inLanguage"]
+    },
+    "BreadcrumbList": {
+      "required": ["itemListElement"],
+      "recommended": []
+    },
+    "Article": {
+      "required": ["headline", "image", "datePublished", "author"],
+      "recommended": ["dateModified", "publisher", "description"]
+    },
+    "BlogPosting": {
+      "required": ["headline", "image", "datePublished", "author"],
+      "recommended": ["dateModified", "publisher", "description"]
+    },
+    "Product": {
+      "required": ["name", "offers"],
+      "recommended": ["image", "description", "sku", "brand", "aggregateRating"]
+    },
+    "Service": {
+      "required": ["name", "provider"],
+      "recommended": ["serviceType", "areaServed", "offers", "description"]
+    },
+    "FAQPage": {
+      "required": ["mainEntity"],
+      "recommended": []
+    }
+  }
+}

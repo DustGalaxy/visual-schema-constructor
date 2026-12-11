@@ -1,0 +1,68 @@
+preset = "recommended"
+fail_on = "error"
+
+[analyzer]
+root = "."
+exclude = ["target/**", "**/tests/**", "tools/**"]
+
+[rules]
+no-unwrap-expect = { enabled = true, severity = "error" }
+no-panic-in-lib = { enabled = true, severity = "error" }
+no-sync-io = { enabled = true, severity = "error" }
+no-silent-error-drop = { enabled = true, severity = "warning" }
+
+# --- schema-core unidirectional layers: emit -> validate -> merge -> normalize -> domain ---
+
+[[scopes]]
+name = "core-domain"
+paths = ["crates/schema-core/src/domain/**"]
+
+[[scopes]]
+name = "core-normalize"
+paths = ["crates/schema-core/src/normalize/**"]
+
+[[scopes]]
+name = "core-merge"
+paths = ["crates/schema-core/src/merge/**"]
+
+[[scopes]]
+name = "core-validate"
+paths = ["crates/schema-core/src/validate/**"]
+
+[[scopes]]
+name = "core-emit"
+paths = ["crates/schema-core/src/emit/**"]
+
+[[layering]]
+name = "schema-core-layers"
+order = ["core-emit", "core-validate", "core-merge", "core-normalize", "core-domain"]
+message = "schema-core dependencies must flow unidirectionally: emit -> validate -> merge -> normalize -> domain"
+
+[[restrict-use]]
+name = "no-io-or-server-in-schema-core"
+files = ["crates/schema-core/src/**"]
+deny = ["tokio::**", "sqlx::**", "axum::**", "reqwest::**", "std::fs::**", "std::net::**"]
+message = "schema-core must remain pure and WASM-compatible (ZERO I/O)"
+
+# --- api-server hexagonal layers: adapters -> application -> domain ---
+
+[[scopes]]
+name = "api-domain"
+paths = ["crates/api-server/src/domain/**"]
+
+[[scopes]]
+name = "api-application"
+paths = ["crates/api-server/src/application/**"]
+
+[[scopes]]
+name = "api-adapters"
+paths = ["crates/api-server/src/adapters/**"]
+
+[[layering]]
+name = "api-server-hexagonal"
+order = ["api-adapters", "api-application", "api-domain"]
+message = "api-server must respect hexagonal boundaries: adapters -> application -> domain"
+
+[[acyclic]]
+name = "no-module-cycles"
+scopes = ["core-domain", "core-normalize", "core-merge", "core-validate", "core-emit", "api-domain", "api-application", "api-adapters"]

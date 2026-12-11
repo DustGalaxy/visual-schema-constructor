@@ -1,0 +1,11 @@
+# cargo-mutants configuration for schema-core
+examine_globs = ["crates/schema-core/src/**/*.rs"]
+exclude_globs = [
+    "crates/schema-core/src/domain/vocab.rs",
+    "crates/schema-core/tests/**/*.rs",
+]
+exclude_re = [
+    "impl .*Debug for",
+    "impl .*Display for",
+    "fn fmt\\(",
+]
