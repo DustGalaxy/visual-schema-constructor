@@ -48,6 +48,9 @@ export function App() {
   const rootTreeNode = state.blockTree.find(
     (n) => n.path.nodeId === state.selectedBlockPath?.nodeId,
   );
+  const rootNode = state.activeDoc.nodes.find(
+    (n) => n.id === state.selectedBlockPath?.nodeId,
+  );
   const rootLabel = rootTreeNode?.label ?? state.selectedBlockPath?.nodeId ?? 'Элемент';
 
   return (
@@ -131,12 +134,16 @@ export function App() {
               <PropertyInspector
                 layerKey={activeLayerKey}
                 rootLabel={rootLabel}
+                rootNode={rootNode}
                 selectedPath={state.selectedBlockPath}
                 target={state.selectedBlockTarget}
                 vocab={state.vocab}
                 rules={state.rules}
                 allEntities={state.allEntities}
                 availableVariables={state.availableVariables}
+                arrayVariables={state.arrayVariables}
+                activeRepeatSource={state.activeRepeatSource}
+                compiledJsonLd={state.compileOutcome?.compiled_jsonld}
                 onSelectPath={actions.selectBlockPath}
                 onUpdateScalarField={actions.updateSelectedScalarField}
                 onDeleteScalarField={actions.deleteSelectedScalarField}
@@ -155,6 +162,8 @@ export function App() {
           compileError={state.compileError}
           collapsed={outputCollapsed}
           onToggleCollapse={() => setOutputCollapsed((v) => !v)}
+          onSelectDiagnostic={actions.jumpToDiagnostic}
+          onQuickAddField={actions.quickAddFieldFromDiagnostic}
         />
       </div>
 

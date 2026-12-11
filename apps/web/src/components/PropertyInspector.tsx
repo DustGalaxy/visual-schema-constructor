@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Link2,
+  ListPlus,
   Plus,
   Search,
   Settings2,
@@ -18,11 +19,14 @@ import {
 import {
   MVP_SCHEMA_TYPES,
   type LayerKey,
+  type NodeIr,
   type RuleSet,
   type SchemaVocab,
 } from '../domain/types';
 import {
   getPropertiesForType,
+  lookupCompiledFieldValue,
+  type ArrayVariableInfo,
   type EntityRefOption,
   type PropertySuggestion,
 } from '../domain/vocabHelpers';
@@ -30,12 +34,16 @@ import {
 interface PropertyInspectorProps {
   layerKey: LayerKey;
   rootLabel: string;
+  rootNode: NodeIr | undefined;
   selectedPath: BlockPath | null;
   target: BlockTarget | null;
   vocab: SchemaVocab | null;
   rules: RuleSet | null;
   allEntities: EntityRefOption[];
   availableVariables: string[];
+  arrayVariables: ArrayVariableInfo[];
+  activeRepeatSource: string | null;
+  compiledJsonLd: Record<string, unknown> | undefined;
   onSelectPath: (path: BlockPath) => void;
   onUpdateScalarField: (key: string, value: unknown) => void;
   onDeleteScalarField: (key: string) => void;
@@ -56,6 +64,26 @@ interface PropertyInspectorProps {
   onJumpToIdRef: (idRef: string) => void;
 }
 
+interface MergeDirective {
+  $merge: 'append' | 'replace' | 'remove';
+  items: unknown[];
+}
+
+function isMergeDirective(val: unknown): val is MergeDirective {
+  if (typeof val !== 'object' || val === null || Array.isArray(val)) return false;
+  const obj = val as Record<string, unknown>;
+  return typeof obj.$merge === 'string' && Array.isArray(obj.items);
+}
+
+function isUnsetDirective(val: unknown): boolean {
+  return (
+    typeof val === 'object' &&
+    val !== null &&
+    !Array.isArray(val) &&
+    (val as Record<string, unknown>).$unset === true
+  );
+}
+
 function stringifyScalar(val: unknown): string {
   if (typeof val === 'string') return val;
   if (val === null || val === undefined) return '';
@@ -71,12 +99,16 @@ function parseScalar(raw: string): unknown {
 export function PropertyInspector({
   layerKey,
   rootLabel,
+  rootNode,
   selectedPath,
   target,
   vocab,
   rules,
   allEntities,
   availableVariables,
+  arrayVariables,
+  activeRepeatSource,
+  compiledJsonLd,
   onSelectPath,
   onUpdateScalarField,
   onDeleteScalarField,
@@ -89,14 +121,15 @@ export function PropertyInspector({
   const [showAdvancedMeta, setShowAdvancedMeta] = useState(false);
   const [openVarField, setOpenVarField] = useState<string | null>(null);
 
-  const currentType =
-    target?.kind === 'root'
-      ? target.schemaType
-      : target?.kind === 'object'
-        ? target.schemaType
-        : target?.kind === 'repeat'
-          ? target.templateType
-          : undefined;
+  const effectiveType = useMemo(() => {
+    if (!target) return undefined;
+    if (target.kind === 'root') {
+      return target.schemaType ?? (rootLabel.includes('→') ? rootLabel.split('→').pop()?.trim() : undefined);
+    }
+    if (target.kind === 'object') return target.schemaType;
+    if (target.kind === 'repeat') return target.templateType;
+    return undefined;
+  }, [target, rootLabel]);
 
   const existingKeys = useMemo(() => {
     if (!target || target.kind === 'id_ref') return [];
@@ -104,8 +137,8 @@ export function PropertyInspector({
   }, [target]);
 
   const propertySuggestions = useMemo(
-    () => getPropertiesForType(currentType, vocab, rules, existingKeys),
-    [currentType, vocab, rules, existingKeys],
+    () => getPropertiesForType(effectiveType, vocab, rules, existingKeys),
+    [effectiveType, vocab, rules, existingKeys],
   );
 
   const filteredSuggestions = useMemo(() => {
@@ -118,6 +151,13 @@ export function PropertyInspector({
     );
   }, [propertySuggestions, fieldQuery]);
 
+  const loopVars = useMemo(() => {
+    if (!activeRepeatSource) return [];
+    const matched = arrayVariables.find((a) => a.key === activeRepeatSource);
+    const keys = matched ? matched.itemKeys : ['position', 'index'];
+    return keys.map((k) => `item.${k}`);
+  }, [activeRepeatSource, arrayVariables]);
+
   if (!selectedPath || !target) {
     return (
       <div className="flex h-full items-center justify-center p-6 text-xs text-slate-500">
@@ -126,10 +166,10 @@ export function PropertyInspector({
     );
   }
 
-  const typeRule = currentType && rules ? rules.types[currentType] : undefined;
+  const typeRule = effectiveType && rules ? rules.types[effectiveType] : undefined;
   const requiredSet = new Set(typeRule?.required ?? []);
   const recommendedSet = new Set(typeRule?.recommended ?? []);
-  const nestedSuggestions = getNestedBlockSuggestions(currentType);
+  const nestedSuggestions = getNestedBlockSuggestions(effectiveType);
 
   const breadcrumbs: Array<{ label: string; path: BlockPath }> = [
     {
@@ -228,9 +268,14 @@ export function PropertyInspector({
         })
       : undefined;
 
+  const repeatArrayInfo =
+    target.kind === 'repeat'
+      ? arrayVariables.find((a) => a.key === target.source)
+      : undefined;
+
   return (
     <div className="flex h-full flex-col overflow-y-auto p-4 space-y-4">
-      {/* Breadcrumb + Add Nested Block */}
+      {/* Breadcrumb */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
         <nav aria-label="Путь к блоку" className="flex flex-wrap items-center gap-1 text-xs">
           <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] uppercase text-indigo-300">
@@ -253,49 +298,20 @@ export function PropertyInspector({
             </span>
           ))}
         </nav>
-
-        {target.kind !== 'id_ref' && (
-          <select
-            aria-label="Добавить вложенный блок"
-            value=""
-            onChange={(e) => {
-              const idx = Number(e.target.value);
-              const picked = nestedSuggestions[idx];
-              if (picked) {
-                onAddNestedBlock(selectedPath, picked.fieldKey, picked.value);
-                e.target.value = '';
-              }
-            }}
-            className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-300 focus:outline-none"
-          >
-            <option value="">+ Вложенный блок</option>
-            {nestedSuggestions.map((s, idx) => (
-              <option
-                key={`${s.fieldKey}-${idx}`}
-                value={idx}
-                className="bg-slate-900 text-slate-100"
-              >
-                {s.label}
-              </option>
-            ))}
-          </select>
-        )}
       </div>
 
       {/* Entity Link (@id reference) */}
       {target.kind === 'id_ref' ? (
         <section className="rounded-lg border border-sky-500/30 bg-sky-500/5 p-4 space-y-3">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h2 className="flex items-center gap-1.5 text-sm font-semibold text-sky-200">
-                <Link2 className="h-4 w-4 text-sky-400" />
-                Связь с Элементом (поле: <span className="font-mono">{target.fieldKey}</span>)
-              </h2>
-              <p className="mt-1 text-xs text-slate-400">
-                Вместо повторения всех полей (напр. Организации) на каждой странице, это поле
-                ссылается на уже созданный Элемент графа по его <code className="text-sky-300">@id</code>.
-              </p>
-            </div>
+          <div>
+            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-sky-200">
+              <Link2 className="h-4 w-4 text-sky-400" />
+              Связь с Элементом (поле: <span className="font-mono">{target.fieldKey}</span>)
+            </h2>
+            <p className="mt-1 text-xs text-slate-400">
+              Вместо повторения всех полей (напр. Организации) на каждой странице, это поле
+              ссылается на уже созданный Элемент графа по его <code className="text-sky-300">@id</code>.
+            </p>
           </div>
 
           <label className="block text-xs">
@@ -357,19 +373,53 @@ export function PropertyInspector({
         </section>
       ) : target.kind === 'repeat' ? (
         <section className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 space-y-3">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-amber-300">
-            Цикл $repeat ({target.fieldKey})
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+              Цикл $repeat ({target.fieldKey})
+            </h2>
+            {repeatArrayInfo ? (
+              <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-300">
+                Найдено элементов: {repeatArrayInfo.count}
+              </span>
+            ) : (
+              <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-400">
+                Массив не найден в Variables
+              </span>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <label className="block text-xs">
-              <span className="mb-1 block text-slate-400">Источник массива (source)</span>
-              <input
-                type="text"
-                value={target.source}
-                onChange={(e) => onUpdateMeta({ source: e.target.value })}
-                className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-100"
-              />
+              <span className="mb-1 block text-slate-400">Источник массива</span>
+              {arrayVariables.length > 0 ? (
+                <select
+                  value={arrayVariables.some((a) => a.key === target.source) ? target.source : '__custom__'}
+                  onChange={(e) => {
+                    if (e.target.value !== '__custom__') {
+                      onUpdateMeta({ source: e.target.value });
+                    }
+                  }}
+                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-100"
+                >
+                  {arrayVariables.map((a) => (
+                    <option key={a.key} value={a.key}>
+                      {a.key} ({a.count} эл.)
+                    </option>
+                  ))}
+                  {!arrayVariables.some((a) => a.key === target.source) && (
+                    <option value="__custom__">{target.source || 'Вручную...'}</option>
+                  )}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={target.source}
+                  onChange={(e) => onUpdateMeta({ source: e.target.value })}
+                  className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-100"
+                />
+              )}
             </label>
+
             <label className="block text-xs">
               <span className="mb-1 block text-slate-400">Шаблон @type</span>
               <input
@@ -379,6 +429,7 @@ export function PropertyInspector({
                 className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-100"
               />
             </label>
+
             <label className="block text-xs">
               <span className="mb-1 block text-slate-400">Битый элемент</span>
               <select
@@ -395,13 +446,11 @@ export function PropertyInspector({
           </div>
         </section>
       ) : (
-        /* Compact Header + Collapsible Advanced Settings (@type, @id, $if, disabled) */
+        /* Compact Header + Collapsible Advanced Settings */
         <section className="rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-2.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-200">
-                {currentType ?? (target.kind === 'root' ? 'Элемент' : target.fieldKey)}
-              </span>
+              <span className="text-xs font-semibold text-slate-200">{rootLabel}</span>
               {target.kind === 'root' && target.node['@id'] && (
                 <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
                   {target.node['@id']}
@@ -435,19 +484,20 @@ export function PropertyInspector({
                 <label className="block text-xs">
                   <span className="mb-1 block text-slate-400">@type</span>
                   <select
-                    value={currentType ?? ''}
+                    value={target.schemaType ?? ''}
                     onChange={(e) => onUpdateMeta({ '@type': e.target.value })}
                     className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-slate-100"
                   >
-                    <option value="">(Наследовать / Custom)</option>
+                    <option value="">(Наследовать от родителя)</option>
                     {MVP_SCHEMA_TYPES.map((t) => (
                       <option key={t} value={t}>
                         {t}
                       </option>
                     ))}
-                    {currentType && !MVP_SCHEMA_TYPES.includes(currentType as never) && (
-                      <option value={currentType}>{currentType}</option>
-                    )}
+                    {target.schemaType &&
+                      !MVP_SCHEMA_TYPES.includes(target.schemaType as never) && (
+                        <option value={target.schemaType}>{target.schemaType}</option>
+                      )}
                   </select>
                 </label>
 
@@ -492,7 +542,7 @@ export function PropertyInspector({
         </section>
       )}
 
-      {/* Scalar fields + Smart Schema.org Property Picker */}
+      {/* Fields + Unified Searchable Schema.org Property & Block Picker */}
       {target.kind !== 'id_ref' && (
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -500,7 +550,6 @@ export function PropertyInspector({
               Поля ({Object.keys(target.scalarFields).length})
             </h3>
 
-            {/* Searchable Schema.org Property Picker */}
             <div className="relative">
               <div className="flex items-center gap-1">
                 <div className="relative">
@@ -521,7 +570,7 @@ export function PropertyInspector({
                         setPickerOpen(false);
                       }
                     }}
-                    placeholder="Добавить поле (Schema.org)..."
+                    placeholder="Добавить поле или блок..."
                     className="w-56 rounded border border-slate-700 bg-slate-800 py-1 pl-7 pr-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
@@ -536,7 +585,7 @@ export function PropertyInspector({
                   }}
                   className="inline-flex items-center gap-1 rounded bg-indigo-600/20 px-2.5 py-1 text-xs font-medium text-indigo-200 ring-1 ring-indigo-500/40 hover:bg-indigo-600/30"
                 >
-                  <Plus className="h-3.5 w-3.5" /> Поле
+                  <Plus className="h-3.5 w-3.5" /> Добавить
                 </button>
               </div>
 
@@ -544,7 +593,8 @@ export function PropertyInspector({
                 <div className="absolute right-0 z-20 mt-1.5 w-80 rounded-lg border border-slate-700 bg-slate-900 shadow-2xl">
                   <div className="flex items-center justify-between border-b border-slate-800 px-3 py-1.5 text-[11px] text-slate-400">
                     <span>
-                      Свойства для <strong className="text-slate-200">{currentType ?? 'Thing'}</strong>
+                      Свойства для{' '}
+                      <strong className="text-slate-200">{effectiveType ?? 'Thing'}</strong>
                     </span>
                     <button
                       type="button"
@@ -555,56 +605,90 @@ export function PropertyInspector({
                     </button>
                   </div>
 
-                  <ul className="max-h-64 overflow-y-auto p-1.5 space-y-0.5">
-                    {filteredSuggestions.length === 0 ? (
-                      <li className="px-2.5 py-2 text-xs text-slate-500">
-                        {fieldQuery.trim() ? (
-                          <button
-                            type="button"
-                            onClick={handleAddCustomField}
-                            className="flex w-full items-center justify-between rounded bg-slate-800 px-2 py-1.5 text-left text-indigo-300 hover:bg-slate-700"
-                          >
-                            <span>Добавить кастомное поле «{fieldQuery.trim()}»</span>
-                            <Plus className="h-3.5 w-3.5" />
-                          </button>
-                        ) : (
-                          'Все известные свойства уже добавлены.'
-                        )}
-                      </li>
-                    ) : (
-                      filteredSuggestions.map((prop) => (
-                        <li key={prop.name}>
-                          <button
-                            type="button"
-                            onClick={() => handlePickProperty(prop)}
-                            className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs hover:bg-slate-800"
-                          >
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              {prop.isNestedObject && (
+                  <div className="max-h-72 overflow-y-auto p-1.5 space-y-2">
+                    {/* Quick nested block templates */}
+                    {!fieldQuery.trim() && nestedSuggestions.length > 0 && (
+                      <div>
+                        <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
+                          Готовые вложенные блоки
+                        </div>
+                        <ul className="space-y-0.5">
+                          {nestedSuggestions.map((s, idx) => (
+                            <li key={`${s.fieldKey}-${idx}`}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onAddNestedBlock(selectedPath, s.fieldKey, s.value);
+                                  setPickerOpen(false);
+                                }}
+                                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-emerald-200 hover:bg-slate-800"
+                              >
                                 <Braces className="h-3 w-3 shrink-0 text-emerald-400" />
-                              )}
-                              <span className="truncate font-mono font-medium text-slate-100">
-                                {prop.name}
-                              </span>
-                              {prop.group === 'required' && (
-                                <span className="rounded bg-rose-500/20 px-1 py-0.2 text-[9px] font-semibold text-rose-300">
-                                  REQ
-                                </span>
-                              )}
-                              {prop.group === 'recommended' && (
-                                <span className="rounded bg-amber-500/20 px-1 py-0.2 text-[9px] font-semibold text-amber-300">
-                                  REC
-                                </span>
-                              )}
-                            </div>
-                            <span className="shrink-0 font-mono text-[10px] text-slate-400">
-                              {prop.ranges.slice(0, 2).join(' | ')}
-                            </span>
-                          </button>
-                        </li>
-                      ))
+                                <span>{s.label}</span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
                     )}
-                  </ul>
+
+                    {/* Schema.org properties */}
+                    <div>
+                      <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Свойства Schema.org
+                      </div>
+                      <ul className="space-y-0.5">
+                        {filteredSuggestions.length === 0 ? (
+                          <li className="px-2.5 py-2 text-xs text-slate-500">
+                            {fieldQuery.trim() ? (
+                              <button
+                                type="button"
+                                onClick={handleAddCustomField}
+                                className="flex w-full items-center justify-between rounded bg-slate-800 px-2 py-1.5 text-left text-indigo-300 hover:bg-slate-700"
+                              >
+                                <span>Добавить кастомное поле «{fieldQuery.trim()}»</span>
+                                <Plus className="h-3.5 w-3.5" />
+                              </button>
+                            ) : (
+                              'Все известные свойства уже добавлены.'
+                            )}
+                          </li>
+                        ) : (
+                          filteredSuggestions.map((prop) => (
+                            <li key={prop.name}>
+                              <button
+                                type="button"
+                                onClick={() => handlePickProperty(prop)}
+                                className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs hover:bg-slate-800"
+                              >
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  {prop.isNestedObject && (
+                                    <Braces className="h-3 w-3 shrink-0 text-emerald-400" />
+                                  )}
+                                  <span className="truncate font-mono font-medium text-slate-100">
+                                    {prop.name}
+                                  </span>
+                                  {prop.group === 'required' && (
+                                    <span className="rounded bg-rose-500/20 px-1 py-0.2 text-[9px] font-semibold text-rose-300">
+                                      REQ
+                                    </span>
+                                  )}
+                                  {prop.group === 'recommended' && (
+                                    <span className="rounded bg-amber-500/20 px-1 py-0.2 text-[9px] font-semibold text-amber-300">
+                                      REC
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="shrink-0 font-mono text-[10px] text-slate-400">
+                                  {prop.ranges.slice(0, 2).join(' | ')}
+                                </span>
+                              </button>
+                            </li>
+                          ))
+                        )}
+                      </ul>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -635,93 +719,262 @@ export function PropertyInspector({
 
           {Object.keys(target.scalarFields).length === 0 ? (
             <p className="rounded-md border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
-              У этого блока пока нет скалярных полей. Выберите свойство в «Добавить поле» выше.
+              У этого блока пока нет полей. Выберите свойство в «Добавить поле или блок» выше.
             </p>
           ) : (
             <div className="space-y-2">
-              {Object.entries(target.scalarFields).map(([key, val]) => (
-                <div
-                  key={key}
-                  className="rounded-md border border-slate-800 bg-slate-900/60 p-2.5 space-y-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-medium text-slate-200">{key}</span>
-                      {badgeForField(key)}
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {layerKey === 'override' && (
-                        <button
-                          type="button"
-                          onClick={() => onUpdateScalarField(key, { $unset: true })}
-                          className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-amber-300 hover:bg-slate-700"
-                        >
-                          $unset
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => onDeleteScalarField(key)}
-                        title="Удалить поле"
-                        className="rounded p-1 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
+              {Object.entries(target.scalarFields).map(([key, val]) => {
+                const mergeDir = isMergeDirective(val) ? val : null;
+                const plainArr = Array.isArray(val) ? val : null;
+                const unsetDir = isUnsetDirective(val);
 
-                  <div className="relative flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={stringifyScalar(val)}
-                      onChange={(e) => onUpdateScalarField(key, parseScalar(e.target.value))}
-                      className="flex-1 rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      title="Вставить переменную проекта"
-                      onClick={() =>
-                        setOpenVarField((prev) => (prev === key ? null : key))
-                      }
-                      className={`rounded border px-2 py-1.5 font-mono text-[11px] transition ${
-                        openVarField === key
-                          ? 'border-indigo-500 bg-indigo-600/25 text-indigo-200'
-                          : 'border-slate-700 bg-slate-800 text-indigo-300 hover:bg-slate-700'
-                      }`}
-                    >
-                      {'{{ }}'}
-                    </button>
+                const rawStr = stringifyScalar(val);
+                const compiledPreview =
+                  !mergeDir && !plainArr && !unsetDir
+                    ? lookupCompiledFieldValue(
+                        compiledJsonLd,
+                        rootNode,
+                        effectiveType,
+                        selectedPath,
+                        key,
+                      )
+                    : null;
 
-                    {openVarField === key && (
-                      <div className="absolute right-0 top-full z-20 mt-1 w-64 rounded-lg border border-slate-700 bg-slate-900 p-1.5 shadow-2xl">
-                        <div className="mb-1 flex items-center justify-between px-2 py-0.5 text-[10px] text-slate-400">
-                          <span>Переменные проекта</span>
+                return (
+                  <div
+                    key={key}
+                    className="rounded-md border border-slate-800 bg-slate-900/60 p-2.5 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-medium text-slate-200">{key}</span>
+                        {badgeForField(key)}
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {layerKey === 'override' && !unsetDir && (
                           <button
                             type="button"
-                            onClick={() => setOpenVarField(null)}
-                            className="text-slate-500 hover:text-slate-200"
+                            onClick={() => onUpdateScalarField(key, { $unset: true })}
+                            className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-amber-300 hover:bg-slate-700"
                           >
-                            ✕
+                            $unset
                           </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onDeleteScalarField(key)}
+                          title="Удалить поле"
+                          className="rounded p-1 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {unsetDir ? (
+                      <div className="flex items-center justify-between rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-200">
+                        <span>Поле удалено переопределением ($unset)</span>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateScalarField(key, '')}
+                          className="text-[11px] underline hover:text-amber-100"
+                        >
+                          Вернуть значение
+                        </button>
+                      </div>
+                    ) : mergeDir ? (
+                      <div className="space-y-2 rounded border border-indigo-500/20 bg-slate-950/70 p-2.5">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="flex items-center gap-1 text-indigo-300 font-medium">
+                            <ListPlus className="h-3.5 w-3.5" />
+                            Слияние списка ($merge)
+                          </span>
+                          <select
+                            value={mergeDir.$merge}
+                            onChange={(e) =>
+                              onUpdateScalarField(key, {
+                                $merge: e.target.value,
+                                items: mergeDir.items,
+                              })
+                            }
+                            className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-xs text-slate-100"
+                          >
+                            <option value="append">append (добавить к родителю)</option>
+                            <option value="replace">replace (заменить)</option>
+                            <option value="remove">remove (убрать из родителя)</option>
+                          </select>
                         </div>
-                        <ul className="max-h-48 overflow-y-auto space-y-0.5">
-                          {availableVariables.map((v) => (
-                            <li key={v}>
+                        <div className="space-y-1.5">
+                          {mergeDir.items.map((item, idx) => (
+                            <div key={idx} className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={stringifyScalar(item)}
+                                onChange={(e) => {
+                                  const nextItems = [...mergeDir.items];
+                                  nextItems[idx] = e.target.value;
+                                  onUpdateScalarField(key, {
+                                    $merge: mergeDir.$merge,
+                                    items: nextItems,
+                                  });
+                                }}
+                                className="flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-slate-100"
+                              />
                               <button
                                 type="button"
-                                onClick={() => insertVarIntoField(key, v)}
-                                className="w-full rounded px-2 py-1 text-left font-mono text-[11px] text-indigo-300 hover:bg-slate-800"
+                                onClick={() => {
+                                  const nextItems = mergeDir.items.filter((_, i) => i !== idx);
+                                  onUpdateScalarField(key, {
+                                    $merge: mergeDir.$merge,
+                                    items: nextItems,
+                                  });
+                                }}
+                                className="rounded p-1 text-slate-500 hover:text-rose-400"
                               >
-                                {`{{${v}}}`}
+                                <Trash2 className="h-3 w-3" />
                               </button>
-                            </li>
+                            </div>
                           ))}
-                        </ul>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateScalarField(key, {
+                                $merge: mergeDir.$merge,
+                                items: [...mergeDir.items, ''],
+                              })
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] text-indigo-300 hover:text-indigo-200"
+                          >
+                            <Plus className="h-3 w-3" /> Добавить элемент списка
+                          </button>
+                        </div>
                       </div>
+                    ) : plainArr ? (
+                      <div className="space-y-1.5 rounded border border-slate-800 bg-slate-950/70 p-2">
+                        {plainArr.map((item, idx) => (
+                          <div key={idx} className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={stringifyScalar(item)}
+                              onChange={(e) => {
+                                const nextArr = [...plainArr];
+                                nextArr[idx] = e.target.value;
+                                onUpdateScalarField(key, nextArr);
+                              }}
+                              className="flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-slate-100"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateScalarField(
+                                  key,
+                                  plainArr.filter((_, i) => i !== idx),
+                                )
+                              }
+                              className="rounded p-1 text-slate-500 hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => onUpdateScalarField(key, [...plainArr, ''])}
+                          className="inline-flex items-center gap-1 text-[11px] text-indigo-300 hover:text-indigo-200"
+                        >
+                          <Plus className="h-3 w-3" /> Добавить элемент
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="relative flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={rawStr}
+                            onChange={(e) => onUpdateScalarField(key, parseScalar(e.target.value))}
+                            className="flex-1 rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            title="Вставить переменную"
+                            onClick={() =>
+                              setOpenVarField((prev) => (prev === key ? null : key))
+                            }
+                            className={`rounded border px-2 py-1.5 font-mono text-[11px] transition ${
+                              openVarField === key
+                                ? 'border-indigo-500 bg-indigo-600/25 text-indigo-200'
+                                : 'border-slate-700 bg-slate-800 text-indigo-300 hover:bg-slate-700'
+                            }`}
+                          >
+                            {'{{ }}'}
+                          </button>
+
+                          {openVarField === key && (
+                            <div className="absolute right-0 top-full z-20 mt-1 w-64 rounded-lg border border-slate-700 bg-slate-900 p-1.5 shadow-2xl">
+                              <div className="mb-1 flex items-center justify-between px-2 py-0.5 text-[10px] text-slate-400">
+                                <span>Переменные</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setOpenVarField(null)}
+                                  className="text-slate-500 hover:text-slate-200"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                              <div className="max-h-56 overflow-y-auto space-y-2">
+                                {loopVars.length > 0 && (
+                                  <div>
+                                    <div className="px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                                      Переменные цикла ({activeRepeatSource})
+                                    </div>
+                                    <ul className="space-y-0.5">
+                                      {loopVars.map((v) => (
+                                        <li key={v}>
+                                          <button
+                                            type="button"
+                                            onClick={() => insertVarIntoField(key, v)}
+                                            className="w-full rounded px-2 py-1 text-left font-mono text-[11px] text-amber-200 hover:bg-slate-800"
+                                          >
+                                            {`{{${v}}}`}
+                                          </button>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                )}
+                                <div>
+                                  <div className="px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+                                    Переменные проекта
+                                  </div>
+                                  <ul className="space-y-0.5">
+                                    {availableVariables.map((v) => (
+                                      <li key={v}>
+                                        <button
+                                          type="button"
+                                          onClick={() => insertVarIntoField(key, v)}
+                                          className="w-full rounded px-2 py-1 text-left font-mono text-[11px] text-indigo-300 hover:bg-slate-800"
+                                        >
+                                          {`{{${v}}}`}
+                                        </button>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {compiledPreview !== null && compiledPreview !== rawStr && (
+                          <div className="truncate pl-0.5 font-mono text-[11px] text-emerald-400/90">
+                            → {compiledPreview}
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

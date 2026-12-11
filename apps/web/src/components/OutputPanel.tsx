@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   PanelRightClose,
   PanelRightOpen,
+  Plus,
   ShieldAlert,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -14,31 +15,66 @@ interface OutputPanelProps {
   compileError: string | null;
   collapsed: boolean;
   onToggleCollapse: () => void;
+  onSelectDiagnostic: (diag: Diagnostic) => void;
+  onQuickAddField: (diag: Diagnostic) => void;
 }
 
 type PreviewTab = 'jsonld' | 'script';
 
-function DiagnosticItem({ diag }: { diag: Diagnostic }) {
+function DiagnosticItem({
+  diag,
+  onSelect,
+  onQuickAdd,
+}: {
+  diag: Diagnostic;
+  onSelect: (diag: Diagnostic) => void;
+  onQuickAdd: (diag: Diagnostic) => void;
+}) {
   const isErr = diag.severity === 'error';
+  const canQuickAdd =
+    Boolean(diag.field) &&
+    (diag.code === 'RR_MISSING_REQUIRED' || diag.code === 'RR_MISSING_RECOMMENDED');
+
   return (
     <li
-      className={`rounded-md border px-2.5 py-2 text-xs ${
+      className={`rounded-md border px-2.5 py-2 text-xs transition ${
         isErr
-          ? 'border-rose-500/30 bg-rose-500/10 text-rose-200'
-          : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+          ? 'border-rose-500/30 bg-rose-500/10 text-rose-200 hover:border-rose-500/60'
+          : 'border-amber-500/30 bg-amber-500/10 text-amber-200 hover:border-amber-500/60'
       }`}
     >
-      <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
-        <span className="font-semibold">{diag.code}</span>
-        <span className="rounded bg-slate-900/60 px-1.5 py-0.5 text-[10px] uppercase">
-          {diag.layer}
-        </span>
-      </div>
-      <p className="mt-1 text-slate-200">{diag.message}</p>
-      {(diag.node_id || diag.field) && (
-        <p className="mt-0.5 font-mono text-[10px] text-slate-400">
-          {diag.node_id ?? ''} {diag.field ? `· ${diag.field}` : ''}
-        </p>
+      <button
+        type="button"
+        onClick={() => onSelect(diag)}
+        className="w-full text-left"
+      >
+        <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+          <span className="font-semibold">{diag.code}</span>
+          <span className="rounded bg-slate-900/60 px-1.5 py-0.5 text-[10px] uppercase">
+            {diag.layer}
+          </span>
+        </div>
+        <p className="mt-1 text-slate-200">{diag.message}</p>
+        {(diag.node_id || diag.field) && (
+          <p className="mt-0.5 truncate font-mono text-[10px] text-slate-400">
+            {diag.node_id ?? ''} {diag.field ? `· ${diag.field}` : ''}
+          </p>
+        )}
+      </button>
+
+      {canQuickAdd && diag.field && (
+        <div className="mt-1.5 flex justify-end">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onQuickAdd(diag);
+            }}
+            className="inline-flex items-center gap-1 rounded bg-slate-900/80 px-2 py-0.5 text-[11px] font-medium text-indigo-300 ring-1 ring-indigo-500/30 hover:bg-indigo-600/20"
+          >
+            <Plus className="h-3 w-3" /> Добавить {diag.field}
+          </button>
+        </div>
       )}
     </li>
   );
@@ -49,6 +85,8 @@ export function OutputPanel({
   compileError,
   collapsed,
   onToggleCollapse,
+  onSelectDiagnostic,
+  onQuickAddField,
 }: OutputPanelProps) {
   const [previewTab, setPreviewTab] = useState<PreviewTab>('jsonld');
 
@@ -224,7 +262,12 @@ export function OutputPanel({
         ) : (
           <ul className="space-y-2">
             {diagnostics.map((d, idx) => (
-              <DiagnosticItem key={`${d.code}-${idx}`} diag={d} />
+              <DiagnosticItem
+                key={`${d.code}-${idx}`}
+                diag={d}
+                onSelect={onSelectDiagnostic}
+                onQuickAdd={onQuickAddField}
+              />
             ))}
           </ul>
         )}

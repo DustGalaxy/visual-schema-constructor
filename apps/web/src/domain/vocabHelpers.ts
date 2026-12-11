@@ -1,7 +1,9 @@
+import type { BlockPath } from './blockTree';
 import {
   COMMON_VARIABLES,
   type GraphDocument,
   type LayerKey,
+  type NodeIr,
   type RuleSet,
   type SchemaVocab,
 } from './types';
@@ -146,4 +148,87 @@ export function extractVariableKeys(variables: Record<string, unknown>): string[
     for (const v of COMMON_VARIABLES) keys.add(v);
   }
   return Array.from(keys).sort();
+}
+
+export interface ArrayVariableInfo {
+  key: string;
+  count: number;
+  itemKeys: string[];
+}
+
+export function extractArrayVariables(
+  variables: Record<string, unknown>,
+): ArrayVariableInfo[] {
+  const list: ArrayVariableInfo[] = [];
+  for (const [k, v] of Object.entries(variables)) {
+    if (!Array.isArray(v)) continue;
+    const itemKeysSet = new Set<string>(['position', 'index']);
+    for (const elem of v) {
+      if (typeof elem === 'object' && elem !== null && !Array.isArray(elem)) {
+        for (const prop of Object.keys(elem as Record<string, unknown>)) {
+          itemKeysSet.add(prop);
+        }
+      }
+    }
+    list.push({
+      key: k,
+      count: v.length,
+      itemKeys: Array.from(itemKeysSet),
+    });
+  }
+  return list.sort((a, b) => a.key.localeCompare(b.key));
+}
+
+export function lookupCompiledFieldValue(
+  compiledJsonLd: Record<string, unknown> | undefined,
+  rootNode: NodeIr | undefined,
+  rootSchemaType: string | undefined,
+  path: BlockPath,
+  fieldKey: string,
+): string | null {
+  if (!compiledJsonLd || !Array.isArray(compiledJsonLd['@graph'])) return null;
+  const graph = compiledJsonLd['@graph'] as Array<Record<string, unknown>>;
+
+  const atId = rootNode?.['@id'] ?? '';
+  const frag = atId.includes('#') ? `#${atId.split('#').pop()}` : '';
+
+  const matched =
+    graph.find((g) => {
+      const gId = typeof g['@id'] === 'string' ? g['@id'] : '';
+      if (frag && gId.endsWith(frag)) return true;
+      if (rootSchemaType) {
+        const gType = Array.isArray(g['@type']) ? g['@type'][0] : g['@type'];
+        if (gType === rootSchemaType) return true;
+      }
+      return false;
+    }) ?? null;
+
+  if (!matched) return null;
+
+  let curr: unknown = matched;
+  for (const seg of path.segments) {
+    if (seg.kind === 'field') {
+      if (typeof curr !== 'object' || curr === null || Array.isArray(curr)) return null;
+      curr = (curr as Record<string, unknown>)[seg.key];
+    } else if (seg.kind === 'repeat_template') {
+      if (Array.isArray(curr)) curr = curr[0];
+      else return null;
+    } else if (seg.kind === 'array_item') {
+      if (Array.isArray(curr)) curr = curr[seg.index];
+      else return null;
+    }
+  }
+
+  // If currently on a $repeat block itself, preview item[0]
+  if (Array.isArray(curr)) {
+    curr = curr[0];
+  }
+
+  if (typeof curr !== 'object' || curr === null || Array.isArray(curr)) return null;
+  const val = (curr as Record<string, unknown>)[fieldKey];
+  if (val === undefined || val === null) return null;
+  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+    return String(val);
+  }
+  return null;
 }

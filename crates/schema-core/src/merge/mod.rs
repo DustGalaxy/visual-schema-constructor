@@ -95,7 +95,12 @@ pub fn merge_layers_raw(input: RawLayers) -> MergedGraph {
 
         if let Some(ref raw_at_id) = node.at_id {
             if let Some(Value::String(resolved_id)) = resolve_string(raw_at_id, &input.variables) {
-                compiled_node.insert("@id".to_string(), Value::String(resolved_id));
+                let normalized_id =
+                    match normalize_url_with_base(&resolved_id, input.base_host.as_ref()) {
+                        Ok(norm) => norm.into_inner(),
+                        Err(_) => resolved_id,
+                    };
+                compiled_node.insert("@id".to_string(), Value::String(normalized_id));
             }
         }
 
@@ -477,7 +482,7 @@ fn normalize_field_value(
             }
             val
         }
-        "url" | "embedUrl" => {
+        "url" | "embedUrl" | "@id" => {
             if let Value::String(ref s) = val {
                 if let Ok(norm) = normalize_url_with_base(s, base_host) {
                     return Value::String(norm.into_inner());

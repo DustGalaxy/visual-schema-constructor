@@ -4,8 +4,10 @@ import {
   buildLayerBlockTree,
   deleteBlockAtPath,
   deleteBlockScalarField,
+  findRepeatSourceForPath,
   findTargetNodeByIdRef,
   getBlockTarget,
+  getNestedBlockSuggestions,
   updateBlockMeta,
   updateBlockScalarField,
   type BlockPath,
@@ -14,12 +16,16 @@ import {
 } from '../domain/blockTree';
 import { BLUEPRINT_PRESETS } from '../domain/presets';
 import {
+  extractArrayVariables,
   extractVariableKeys,
+  getPropertiesForType,
   listAllLinkableEntities,
+  type ArrayVariableInfo,
   type EntityRefOption,
 } from '../domain/vocabHelpers';
 import type {
   CompileOutcome,
+  Diagnostic,
   EditorMode,
   EditorTab,
   GraphDocument,
@@ -57,6 +63,8 @@ export interface SchemaWorkspaceState {
   selectedBlockTarget: BlockTarget | null;
   allEntities: EntityRefOption[];
   availableVariables: string[];
+  arrayVariables: ArrayVariableInfo[];
+  activeRepeatSource: string | null;
   compileOutcome: CompileOutcome | null;
   compileError: string | null;
 }
@@ -195,9 +203,15 @@ export function useSchemaWorkspace() {
     previousPrice,
   ]);
 
+  const parentDocs = useMemo(() => {
+    if (activeLayerKey === 'override') return [globalDoc, templateDoc];
+    if (activeLayerKey === 'template') return [globalDoc];
+    return [];
+  }, [activeLayerKey, globalDoc, templateDoc]);
+
   const blockTree = useMemo(
-    () => buildLayerBlockTree(activeDoc, compileOutcome?.diagnostics ?? []),
-    [activeDoc, compileOutcome],
+    () => buildLayerBlockTree(activeDoc, compileOutcome?.diagnostics ?? [], parentDocs),
+    [activeDoc, compileOutcome, parentDocs],
   );
 
   const effectivePath = useMemo(() => {
@@ -209,6 +223,11 @@ export function useSchemaWorkspace() {
 
   const selectedBlockTarget = useMemo(
     () => getBlockTarget(activeDoc, effectivePath),
+    [activeDoc, effectivePath],
+  );
+
+  const activeRepeatSource = useMemo(
+    () => findRepeatSourceForPath(activeDoc, effectivePath),
     [activeDoc, effectivePath],
   );
 
@@ -224,6 +243,11 @@ export function useSchemaWorkspace() {
 
   const availableVariables = useMemo(
     () => extractVariableKeys(parsedVariables),
+    [parsedVariables],
+  );
+
+  const arrayVariables = useMemo(
+    () => extractArrayVariables(parsedVariables),
     [parsedVariables],
   );
 
@@ -348,6 +372,89 @@ export function useSchemaWorkspace() {
     [globalDoc, templateDoc, overrideDoc],
   );
 
+  const findDiagnosticLocation = useCallback(
+    (diag: Diagnostic): { layer: LayerKey; node: NodeIr } | null => {
+      if (!diag.node_id) return null;
+      const frag = diag.node_id.includes('#') ? `#${diag.node_id.split('#').pop()}` : '';
+      const order: Array<[LayerKey, GraphDocument]> = [
+        ['template', templateDoc],
+        ['global', globalDoc],
+        ['override', overrideDoc],
+      ];
+      for (const [layer, doc] of order) {
+        for (const node of doc.nodes) {
+          const atId = node['@id'] ?? '';
+          if (
+            node.id === diag.node_id ||
+            (atId !== '' && atId === diag.node_id) ||
+            (frag !== '' && atId.endsWith(frag))
+          ) {
+            return { layer, node };
+          }
+        }
+      }
+      return null;
+    },
+    [globalDoc, templateDoc, overrideDoc],
+  );
+
+  const jumpToDiagnostic = useCallback(
+    (diag: Diagnostic) => {
+      const loc = findDiagnosticLocation(diag);
+      if (!loc) return;
+      setActiveTab(loc.layer);
+      setEditorMode('inspector');
+      setSelectedBlockPath({ nodeId: loc.node.id, segments: [] });
+    },
+    [findDiagnosticLocation],
+  );
+
+  const quickAddFieldFromDiagnostic = useCallback(
+    (diag: Diagnostic) => {
+      const field = diag.field;
+      if (!field) return;
+      const loc = findDiagnosticLocation(diag);
+      if (!loc) return;
+
+      setActiveTab(loc.layer);
+      setEditorMode('inspector');
+
+      const nodeType = Array.isArray(loc.node['@type'])
+        ? loc.node['@type'][0]
+        : loc.node['@type'];
+      const suggestions = getPropertiesForType(
+        nodeType,
+        vocab,
+        rules,
+        Object.keys(loc.node.fields),
+      );
+      const match = suggestions.find((s) => s.name === field);
+
+      const setter =
+        loc.layer === 'global'
+          ? setGlobalDoc
+          : loc.layer === 'template'
+            ? setTemplateDoc
+            : setOverrideDoc;
+
+      const rootPath: BlockPath = { nodeId: loc.node.id, segments: [] };
+      if (match?.isNestedObject) {
+        const preset = getNestedBlockSuggestions(nodeType).find((s) => s.fieldKey === field);
+        const rangeType = match.ranges[0] ?? 'Thing';
+        const initialValue = preset ? preset.value : { '@type': rangeType, name: '' };
+        setter((prev) => {
+          const res = addNestedBlockAtPath(prev, rootPath, field, initialValue);
+          setSelectedBlockPath(res.childPath);
+          return res.doc;
+        });
+      } else {
+        setter((prev) => updateBlockScalarField(prev, rootPath, field, ''));
+        setSelectedBlockPath(rootPath);
+      }
+    },
+    [findDiagnosticLocation, vocab, rules],
+  );
+
   const replaceActiveDoc = useCallback(
     (nextDoc: GraphDocument) => {
       setActiveDoc(() => nextDoc);
@@ -390,6 +497,8 @@ export function useSchemaWorkspace() {
       selectedBlockTarget,
       allEntities,
       availableVariables,
+      arrayVariables,
+      activeRepeatSource,
       compileOutcome,
       compileError,
     } satisfies SchemaWorkspaceState,
@@ -405,6 +514,8 @@ export function useSchemaWorkspace() {
       addNestedBlock,
       deleteBlock,
       jumpToIdRef,
+      jumpToDiagnostic,
+      quickAddFieldFromDiagnostic,
       replaceActiveDoc,
       importNodesIntoActiveLayer,
       setVariablesText,

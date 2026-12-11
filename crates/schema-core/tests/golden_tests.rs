@@ -496,3 +496,56 @@ fn test_xss_escaping_in_rendered_script_and_valid_json() {
         "Evil </script><script>alert(1)</script> <!-- \u{2028} & Co"
     );
 }
+
+#[test]
+fn test_at_id_normalization_strips_utm_and_preserves_fragment() {
+    let doc: GraphDocument = serde_json::from_value(json!({
+        "ir_version": 1,
+        "nodes": [
+            {
+                "id": "node_product",
+                "@id": "{{page.url}}#product",
+                "@type": "Product",
+                "fields": {
+                    "name": "Audit Pro",
+                    "brand": { "@id": "/#organization" },
+                    "offers": {
+                        "@type": "Offer",
+                        "price": 450,
+                        "priceCurrency": "USD"
+                    }
+                }
+            }
+        ]
+    }))
+    .unwrap();
+
+    let out = expect_emitted(
+        compile_and_validate(
+            RawLayers {
+                global: None,
+                template: Some(doc),
+                override_doc: None,
+                variables: vars_from_json(json!({
+                    "page.url": "/products/seo-audit-pro/?utm_source=google"
+                })),
+                base_host: Some(AllowedHost::try_new("shop.example.com").unwrap()),
+                is_paginated: false,
+                previous_price: None,
+            },
+            &SchemaVocab::minimal_builtin(),
+            &RuleSet::mvp_default().unwrap(),
+        )
+        .unwrap(),
+    );
+
+    let product = &out.compiled_jsonld["@graph"][0];
+    assert_eq!(
+        product["@id"],
+        "https://shop.example.com/products/seo-audit-pro/#product"
+    );
+    assert_eq!(
+        product["brand"]["@id"],
+        "https://shop.example.com/#organization"
+    );
+}

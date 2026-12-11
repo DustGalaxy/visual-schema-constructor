@@ -255,19 +255,45 @@ function buildChildrenFromObject(
   return children;
 }
 
+function findParentType(
+  node: NodeIr,
+  parentDocs: GraphDocument[],
+): string | undefined {
+  for (let i = parentDocs.length - 1; i >= 0; i -= 1) {
+    const found = parentDocs[i].nodes.find(
+      (p) =>
+        p.id === node.id ||
+        (p['@id'] !== undefined && node['@id'] !== undefined && p['@id'] === node['@id']),
+    );
+    if (found) {
+      const ty = extractSchemaType(found['@type']);
+      if (ty) return ty;
+    }
+  }
+  return undefined;
+}
+
 export function buildLayerBlockTree(
   doc: GraphDocument,
   diagnostics: Diagnostic[],
+  parentDocs: GraphDocument[] = [],
 ): BlockTreeNode[] {
   return doc.nodes.map((node) => {
-    const schemaType = extractSchemaType(node['@type']) ?? 'Override / Fragment';
+    const ownType = extractSchemaType(node['@type']);
+    const inheritedType = !ownType ? findParentType(node, parentDocs) : undefined;
+    const label = ownType
+      ? ownType
+      : inheritedType
+        ? `Override → ${inheritedType}`
+        : 'Override / Fragment';
+    const schemaType = ownType ?? inheritedType;
     const { errorCount, warningCount } = countNodeDiagnostics(node, diagnostics);
     const rootPath: BlockPath = { nodeId: node.id, segments: [] };
 
     return {
       key: pathKey(rootPath),
       path: rootPath,
-      label: schemaType,
+      label,
       schemaType,
       kind: 'root',
       disabled: node.disabled,
@@ -276,6 +302,39 @@ export function buildLayerBlockTree(
       children: buildChildrenFromObject(node.id, [], node.fields),
     };
   });
+}
+
+export function findRepeatSourceForPath(
+  doc: GraphDocument,
+  path: BlockPath | null,
+): string | null {
+  if (!path) return null;
+  const node = doc.nodes.find((n) => n.id === path.nodeId);
+  if (!node) return null;
+
+  let curr: unknown = node.fields;
+  let lastSource: string | null = null;
+
+  for (const seg of path.segments) {
+    if (seg.kind === 'field') {
+      if (!isPlainRecord(curr)) break;
+      curr = curr[seg.key];
+      if (isPlainRecord(curr) && isRepeatSpecObject(curr)) {
+        const spec = curr.$repeat as Record<string, unknown>;
+        if (typeof spec.source === 'string') {
+          lastSource = spec.source;
+        }
+      }
+    } else if (seg.kind === 'repeat_template') {
+      if (!isPlainRecord(curr) || !isRepeatSpecObject(curr)) break;
+      curr = (curr.$repeat as Record<string, unknown>).template;
+    } else if (seg.kind === 'array_item') {
+      if (!Array.isArray(curr)) break;
+      curr = curr[seg.index];
+    }
+  }
+
+  return lastSource;
 }
 
 function resolveObjectAtSegments(
