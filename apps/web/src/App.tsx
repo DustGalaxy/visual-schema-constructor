@@ -136,19 +136,18 @@ export function App() {
                 rootLabel={rootLabel}
                 rootNode={rootNode}
                 selectedPath={state.selectedBlockPath}
-                target={state.selectedBlockTarget}
                 vocab={state.vocab}
                 rules={state.rules}
                 allEntities={state.allEntities}
                 availableVariables={state.availableVariables}
                 arrayVariables={state.arrayVariables}
-                activeRepeatSource={state.activeRepeatSource}
                 compiledJsonLd={state.compileOutcome?.compiled_jsonld}
                 onSelectPath={actions.selectBlockPath}
-                onUpdateScalarField={actions.updateSelectedScalarField}
-                onDeleteScalarField={actions.deleteSelectedScalarField}
-                onUpdateMeta={actions.updateSelectedBlockMeta}
+                onUpdateFieldAtPath={actions.updateFieldAtPath}
+                onDeleteFieldAtPath={actions.deleteFieldAtPath}
+                onUpdateMetaAtPath={actions.updateMetaAtPath}
                 onAddNestedBlock={actions.addNestedBlock}
+                onDeleteBlock={actions.deleteBlock}
                 onJumpToIdRef={actions.jumpToIdRef}
               />
             ) : (

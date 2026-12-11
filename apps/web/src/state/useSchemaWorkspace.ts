@@ -298,36 +298,36 @@ export function useSchemaWorkspace() {
     [setActiveDoc],
   );
 
-  const updateSelectedScalarField = useCallback(
-    (key: string, value: unknown) => {
-      if (!effectivePath) return;
-      setActiveDoc((prev) => updateBlockScalarField(prev, effectivePath, key, value));
+  const updateFieldAtPath = useCallback(
+    (path: BlockPath, key: string, value: unknown) => {
+      setActiveDoc((prev) => updateBlockScalarField(prev, path, key, value));
     },
-    [effectivePath, setActiveDoc],
+    [setActiveDoc],
   );
 
-  const deleteSelectedScalarField = useCallback(
-    (key: string) => {
-      if (!effectivePath) return;
-      setActiveDoc((prev) => deleteBlockScalarField(prev, effectivePath, key));
+  const deleteFieldAtPath = useCallback(
+    (path: BlockPath, key: string) => {
+      setActiveDoc((prev) => deleteBlockScalarField(prev, path, key));
     },
-    [effectivePath, setActiveDoc],
+    [setActiveDoc],
   );
 
-  const updateSelectedBlockMeta = useCallback(
-    (patch: {
-      '@type'?: string;
-      '@id'?: string;
-      disabled?: boolean;
-      $if?: string;
-      source?: string;
-      onInvalid?: 'skip_warn' | 'fail';
-      targetId?: string;
-    }) => {
-      if (!effectivePath) return;
-      setActiveDoc((prev) => updateBlockMeta(prev, effectivePath, patch));
+  const updateMetaAtPath = useCallback(
+    (
+      path: BlockPath,
+      patch: {
+        '@type'?: string;
+        '@id'?: string;
+        disabled?: boolean;
+        $if?: string;
+        source?: string;
+        onInvalid?: 'skip_warn' | 'fail';
+        targetId?: string;
+      },
+    ) => {
+      setActiveDoc((prev) => updateBlockMeta(prev, path, patch));
     },
-    [effectivePath, setActiveDoc],
+    [setActiveDoc],
   );
 
   const addNestedBlock = useCallback(
@@ -508,9 +508,9 @@ export function useSchemaWorkspace() {
       setEditorMode,
       selectBlockPath: setSelectedBlockPath,
       addNode,
-      updateSelectedScalarField,
-      deleteSelectedScalarField,
-      updateSelectedBlockMeta,
+      updateFieldAtPath,
+      deleteFieldAtPath,
+      updateMetaAtPath,
       addNestedBlock,
       deleteBlock,
       jumpToIdRef,

@@ -208,6 +208,7 @@ export function lookupCompiledFieldValue(
   let curr: unknown = matched;
   for (const seg of path.segments) {
     if (seg.kind === 'field') {
+      if (Array.isArray(curr)) curr = curr[0];
       if (typeof curr !== 'object' || curr === null || Array.isArray(curr)) return null;
       curr = (curr as Record<string, unknown>)[seg.key];
     } else if (seg.kind === 'repeat_template') {
