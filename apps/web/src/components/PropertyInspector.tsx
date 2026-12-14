@@ -36,6 +36,8 @@ import {
   type PropertySuggestion,
 } from '../domain/vocabHelpers';
 
+import { getFieldHint } from '../domain/fieldHints';
+import { FieldHintTooltip } from './FieldHintTooltip';
 import { TemplateTokenInput } from './TemplateTokenInput';
 
 export interface BlockMetaPatch {
@@ -437,37 +439,45 @@ function BlockContent({
                         )}
                       </li>
                     ) : (
-                      filteredSuggestions.map((prop) => (
-                        <li key={prop.name}>
-                          <button
-                            type="button"
-                            onClick={() => handlePickProperty(prop)}
-                            className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs hover:bg-slate-800"
-                          >
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              {prop.isNestedObject && (
-                                <Braces className="h-3 w-3 shrink-0 text-emerald-400" />
-                              )}
-                              <span className="truncate font-mono font-medium text-slate-100">
-                                {prop.name}
-                              </span>
-                              {prop.group === 'required' && (
-                                <span className="rounded bg-rose-500/20 px-1 py-0.2 text-[9px] font-semibold text-rose-300">
-                                  REQ
+                      filteredSuggestions.map((prop) => {
+                        const propHint = getFieldHint(prop.name, schemaType, prop.ranges);
+                        return (
+                          <li key={prop.name}>
+                            <button
+                              type="button"
+                              onClick={() => handlePickProperty(prop)}
+                              className="w-full rounded-md px-2.5 py-1.5 text-left text-xs hover:bg-slate-800"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  {prop.isNestedObject && (
+                                    <Braces className="h-3 w-3 shrink-0 text-emerald-400" />
+                                  )}
+                                  <span className="truncate font-mono font-medium text-slate-100">
+                                    {prop.name}
+                                  </span>
+                                  {prop.group === 'required' && (
+                                    <span className="rounded bg-rose-500/20 px-1 py-0.2 text-[9px] font-semibold text-rose-300">
+                                      REQ
+                                    </span>
+                                  )}
+                                  {prop.group === 'recommended' && (
+                                    <span className="rounded bg-amber-500/20 px-1 py-0.2 text-[9px] font-semibold text-amber-300">
+                                      REC
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="shrink-0 font-mono text-[10px] text-slate-400">
+                                  {prop.ranges.slice(0, 2).join(' | ')}
                                 </span>
-                              )}
-                              {prop.group === 'recommended' && (
-                                <span className="rounded bg-amber-500/20 px-1 py-0.2 text-[9px] font-semibold text-amber-300">
-                                  REC
-                                </span>
-                              )}
-                            </div>
-                            <span className="shrink-0 font-mono text-[10px] text-slate-400">
-                              {prop.ranges.slice(0, 2).join(' | ')}
-                            </span>
-                          </button>
-                        </li>
-                      ))
+                              </div>
+                              <div className="mt-0.5 truncate text-[10px] text-slate-400">
+                                {propHint.description}
+                              </div>
+                            </button>
+                          </li>
+                        );
+                      })
                     )}
                   </ul>
                 </div>
@@ -525,12 +535,22 @@ function BlockContent({
                 <div className="relative flex items-center gap-1.5">
                   <div className="flex w-28 shrink-0 items-center gap-1.5 sm:w-32">
                     {statusDotForField(key)}
-                    <span
-                      title={key}
-                      className="truncate font-mono text-[11px] font-medium text-slate-200"
+                    <FieldHintTooltip
+                      fieldKey={key}
+                      schemaType={schemaType}
+                      requirement={
+                        requiredSet.has(key)
+                          ? 'required'
+                          : recommendedSet.has(key)
+                            ? 'recommended'
+                            : 'optional'
+                      }
+                      ranges={vocab?.properties[key]?.ranges}
                     >
-                      {key}
-                    </span>
+                      <span className="truncate font-mono text-[11px] font-medium text-slate-200">
+                        {key}
+                      </span>
+                    </FieldHintTooltip>
                   </div>
 
                   <div className="relative min-w-0 flex-1">
@@ -780,6 +800,7 @@ function BlockContent({
                     layerKey={layerKey}
                     rootNode={rootNode}
                     rootSchemaType={rootSchemaType}
+                    parentSchemaType={schemaType}
                     fieldKey={`${fieldKey}[${idx}]`}
                     value={item}
                     path={itemPath}
@@ -813,6 +834,7 @@ function BlockContent({
                 layerKey={layerKey}
                 rootNode={rootNode}
                 rootSchemaType={rootSchemaType}
+                parentSchemaType={schemaType}
                 fieldKey={fieldKey}
                 value={val}
                 path={childPath}
@@ -846,6 +868,7 @@ interface NestedBlockCardProps {
   layerKey: LayerKey;
   rootNode: NodeIr;
   rootSchemaType: string | undefined;
+  parentSchemaType?: string;
   fieldKey: string;
   value: Record<string, unknown>;
   path: BlockPath;
@@ -876,6 +899,7 @@ function NestedBlockCard({
   layerKey,
   rootNode,
   rootSchemaType,
+  parentSchemaType,
   fieldKey,
   value,
   path,
@@ -958,12 +982,15 @@ function NestedBlockCard({
             >
               <Link2 className="h-3 w-3 text-sky-400" />
             </span>
-            <span
-              title={fieldKey}
-              className="truncate font-mono text-[11px] font-semibold text-slate-100"
+            <FieldHintTooltip
+              fieldKey={fieldKey}
+              schemaType={parentSchemaType}
+              ranges={vocab?.properties[fieldKey]?.ranges}
             >
-              {fieldKey}
-            </span>
+              <span className="truncate font-mono text-[11px] font-semibold text-slate-100">
+                {fieldKey}
+              </span>
+            </FieldHintTooltip>
           </div>
 
           <div className="min-w-0 flex-1">
@@ -1055,7 +1082,13 @@ function NestedBlockCard({
           ) : (
             <Braces className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
           )}
-          <span className="font-mono text-xs font-semibold text-slate-100">{fieldKey}</span>
+          <FieldHintTooltip
+            fieldKey={fieldKey}
+            schemaType={parentSchemaType}
+            ranges={vocab?.properties[fieldKey]?.ranges}
+          >
+            <span className="font-mono text-xs font-semibold text-slate-100">{fieldKey}</span>
+          </FieldHintTooltip>
           {childSchemaType && (
             <span className="rounded bg-slate-800 px-1 py-px text-[9px] text-slate-300">
               {isRepeat ? `$repeat → ${childSchemaType}` : childSchemaType}
@@ -1373,7 +1406,10 @@ export function PropertyInspector({
                 </select>
               </label>
 
-              <label className="block text-xs">
+              <label
+                className="block text-xs"
+                title="Уникальный идентификатор узла в JSON-LD графе (например {{page.url}}#product) для связей по @id и слияния слоёв"
+              >
                 <span className="mb-1 block text-slate-400">@id</span>
                 <input
                   type="text"
@@ -1384,7 +1420,10 @@ export function PropertyInspector({
                 />
               </label>
 
-              <label className="block text-xs">
+              <label
+                className="block text-xs"
+                title="Условие вывода узла: блок попадёт в разметку, только если указанная переменная не пуста"
+              >
                 <span className="mb-1 block text-slate-400">$if (условие)</span>
                 <input
                   type="text"
