@@ -1010,7 +1010,7 @@ function NestedBlockCard({
                     onUpdateMetaAtPath(path, { targetId: e.target.value });
                   }
                 }}
-                className="w-full rounded border border-slate-700/80 bg-slate-950/90 px-2 py-0.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                className="w-full min-w-0 max-w-full truncate rounded border border-slate-700/80 bg-slate-950/90 px-2 py-0.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
               >
                 <option value="">— Выберите Элемент графа —</option>
                 {allEntities.map((ent) => (

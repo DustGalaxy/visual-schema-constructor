@@ -342,6 +342,41 @@ export function useSchemaWorkspace() {
     setSelectedBlockPath(firstNodePath(nextTemplates[0].doc));
   }, []);
 
+  const loadProjectWorkspace = useCallback(
+    (payload: {
+      baseHost: string;
+      globalDoc: GraphDocument;
+      templates: TemplateEntry[];
+      overrideDoc?: GraphDocument;
+      variables?: Record<string, unknown> | null;
+    }) => {
+      const nextTemplates =
+        payload.templates.length > 0
+          ? payload.templates
+          : [
+              {
+                id: `tpl_empty_${Date.now().toString(36)}`,
+                name: 'Основной шаблон',
+                matchRule: 'post_type = page',
+                doc: { ir_version: 1, nodes: [] },
+              },
+            ];
+      setBaseHost(payload.baseHost);
+      setGlobalDoc(payload.globalDoc);
+      setTemplates(nextTemplates);
+      setActiveTemplateId(nextTemplates[0].id);
+      setOverrideDoc(payload.overrideDoc ?? { ir_version: 1, nodes: [] });
+      if (payload.variables) {
+        setVariablesText(JSON.stringify(payload.variables, null, 2));
+      }
+      setIsPaginated(false);
+      setPreviousPrice('');
+      setActiveTab('template');
+      setSelectedBlockPath(firstNodePath(nextTemplates[0].doc));
+    },
+    [],
+  );
+
   const switchTab = useCallback(
     (tab: EditorTab) => {
       setActiveTab(tab);
@@ -739,6 +774,7 @@ export function useSchemaWorkspace() {
     } satisfies SchemaWorkspaceState,
     actions: {
       selectPreset,
+      loadProjectWorkspace,
       switchTab,
       setEditorMode,
       selectBlockPath: setSelectedBlockPath,

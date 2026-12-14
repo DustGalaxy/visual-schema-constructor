@@ -3,24 +3,28 @@ import {
   Copy,
   Download,
   FileCode2,
+  FolderPlus,
   HelpCircle,
   Rocket,
   Server,
   ShieldCheck,
   Upload,
 } from 'lucide-react';
-import type { BlueprintPreset, CompileOutcome } from '../domain/types';
+import type { Project } from '../api/apiClient';
+import type { CompileOutcome } from '../domain/types';
 
 interface HeaderBarProps {
   ready: boolean;
   apiOnline: boolean | null;
   publishing: boolean;
   activeLkgVersion: number | null;
-  presets: BlueprintPreset[];
-  presetId: string;
+  projects: Project[];
+  activeProjectId: string | null;
+  baseHost: string;
   compileOutcome: CompileOutcome | null;
   copied: boolean;
-  onSelectPreset: (id: string) => void;
+  onSelectProject: (projectId: string) => void;
+  onOpenNewProject: () => void;
   onOpenImport: () => void;
   onOpenGuide: () => void;
   onPublish: () => void;
@@ -33,11 +37,13 @@ export function HeaderBar({
   apiOnline,
   publishing,
   activeLkgVersion,
-  presets,
-  presetId,
+  projects,
+  activeProjectId,
+  baseHost,
   compileOutcome,
   copied,
-  onSelectPreset,
+  onSelectProject,
+  onOpenNewProject,
   onOpenImport,
   onOpenGuide,
   onPublish,
@@ -90,20 +96,40 @@ export function HeaderBar({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-1.5 text-xs text-slate-400">
-          <span>Blueprint:</span>
-          <select
-            value={presetId}
-            onChange={(e) => onSelectPreset(e.target.value)}
-            className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+        <div className="flex items-center gap-1.5">
+          <label className="flex items-center gap-1.5 text-xs text-slate-400">
+            <span>Проект:</span>
+            <select
+              value={activeProjectId ?? '__draft__'}
+              onChange={(e) => {
+                if (e.target.value !== '__draft__') {
+                  onSelectProject(e.target.value);
+                }
+              }}
+              className="max-w-[210px] rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+            >
+              {projects.length === 0 && (
+                <option value="__draft__">Черновик ({baseHost || 'local'})</option>
+              )}
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.allowed_host})
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <button
+            type="button"
+            disabled={!apiOnline}
+            onClick={onOpenNewProject}
+            title="Создать новый проект (клонировать Blueprint)"
+            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs font-medium text-indigo-200 hover:border-indigo-500/50 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {presets.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
+            <FolderPlus className="h-3.5 w-3.5 text-indigo-400" />
+            Проект
+          </button>
+        </div>
 
         <button
           type="button"

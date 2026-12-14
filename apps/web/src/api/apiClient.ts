@@ -20,6 +20,26 @@ export interface ProjectWithCredentials {
   hmac_secret: string;
 }
 
+export interface ProjectGlobal {
+  project_id: string;
+  locale: string;
+  graph_ir: GraphDocument;
+  variables: Record<string, unknown>;
+  version: number;
+  updated_at: string;
+}
+
+export interface TemplateRecord {
+  id: string;
+  project_id: string;
+  name: string;
+  match_rules: Record<string, unknown>;
+  priority: number;
+  graph_ir: GraphDocument;
+  version: number;
+  updated_at: string;
+}
+
 export interface UrlEntity {
   id: string;
   project_id: string;
@@ -141,11 +161,34 @@ export function createTemplate(
     priority: number;
     graph_ir: GraphDocument;
   },
-): Promise<unknown> {
-  return request(`/api/v1/projects/${projectId}/templates`, {
+): Promise<TemplateRecord> {
+  return request<TemplateRecord>(`/api/v1/projects/${projectId}/templates`, {
     method: 'POST',
     body: JSON.stringify(input),
   });
+}
+
+export async function getGlobal(
+  projectId: string,
+  locale: string,
+): Promise<ProjectGlobal | null> {
+  const res = await fetch(
+    `${API_BASE_URL}/api/v1/projects/${projectId}/globals/${encodeURIComponent(locale)}`,
+    { headers: { 'Content-Type': 'application/json' } },
+  );
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  return (await res.json()) as ProjectGlobal;
+}
+
+export function listTemplates(projectId: string): Promise<TemplateRecord[]> {
+  return request<TemplateRecord[]>(`/api/v1/projects/${projectId}/templates`);
+}
+
+export function listEntities(projectId: string): Promise<UrlEntity[]> {
+  return request<UrlEntity[]>(`/api/v1/projects/${projectId}/entities`);
 }
 
 export function upsertEntity(

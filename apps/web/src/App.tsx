@@ -5,6 +5,7 @@ import { ImportJsonLdDialog } from './components/ImportJsonLdDialog';
 import { JsonDslEditor } from './components/JsonDslEditor';
 import { LayerGuideModal } from './components/LayerGuideModal';
 import { LayerSidebar } from './components/LayerSidebar';
+import { NewProjectModal } from './components/NewProjectModal';
 import { OutputPanel, type PreviewTab } from './components/OutputPanel';
 import { PropertyInspector } from './components/PropertyInspector';
 import { ReleasesPanel } from './components/ReleasesPanel';
@@ -19,6 +20,7 @@ export function App() {
   const apiSync = useApiSync();
   const [importOpen, setImportOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [outputCollapsed, setOutputCollapsed] = useState(false);
   const [outputTab, setOutputTab] = useState<PreviewTab>('jsonld');
@@ -39,6 +41,7 @@ export function App() {
     setOutputTab('releases');
     await apiSync.publishWorkspace({
       presetName: state.activeTemplate.name || currentPreset?.name || state.presetId,
+      matchRule: state.activeTemplate.matchRule,
       baseHost: state.baseHost,
       isPaginated: state.isPaginated,
       globalDoc: state.globalDoc,
@@ -46,6 +49,37 @@ export function App() {
       overrideDoc: state.overrideDoc,
       variables: parsedVars,
     });
+  };
+
+  const handleSelectProject = async (projectId: string) => {
+    const loaded = await apiSync.loadProject(projectId);
+    if (loaded) {
+      actions.loadProjectWorkspace({
+        baseHost: loaded.project.allowed_host,
+        globalDoc: loaded.globalDoc,
+        templates: loaded.templates,
+        overrideDoc: loaded.overrideDoc,
+        variables: loaded.variables,
+      });
+    }
+  };
+
+  const handleCreateProject = async (input: {
+    name: string;
+    allowedHost: string;
+    blueprint: (typeof BLUEPRINT_PRESETS)[number] | null;
+  }) => {
+    const created = await apiSync.createProjectFromBlueprint(input);
+    if (created) {
+      actions.loadProjectWorkspace({
+        baseHost: created.project.allowed_host,
+        globalDoc: created.globalDoc,
+        templates: created.templates,
+        overrideDoc: created.overrideDoc,
+        variables: created.variables,
+      });
+      setNewProjectOpen(false);
+    }
   };
 
   const handleCopyScript = async () => {
@@ -100,11 +134,13 @@ export function App() {
         apiOnline={apiSync.apiOnline}
         publishing={apiSync.busy}
         activeLkgVersion={apiSync.activeLkgVersion}
-        presets={BLUEPRINT_PRESETS}
-        presetId={state.presetId}
+        projects={apiSync.projects}
+        activeProjectId={apiSync.project?.id ?? null}
+        baseHost={state.baseHost}
         compileOutcome={state.compileOutcome}
         copied={copied}
-        onSelectPreset={actions.selectPreset}
+        onSelectProject={handleSelectProject}
+        onOpenNewProject={() => setNewProjectOpen(true)}
         onOpenImport={() => setImportOpen(true)}
         onOpenGuide={() => setGuideOpen(true)}
         onPublish={handlePublish}
@@ -271,6 +307,15 @@ export function App() {
         activeTab={state.activeTab}
         onClose={() => setGuideOpen(false)}
         onSelectTab={actions.switchTab}
+      />
+
+      <NewProjectModal
+        open={newProjectOpen}
+        presets={BLUEPRINT_PRESETS}
+        busy={apiSync.busy}
+        error={apiSync.error}
+        onClose={() => setNewProjectOpen(false)}
+        onCreate={handleCreateProject}
       />
     </div>
   );

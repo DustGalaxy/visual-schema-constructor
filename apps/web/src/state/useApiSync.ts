@@ -4,8 +4,11 @@ import {
   createProject,
   createTemplate,
   diffSnapshots,
+  getGlobal,
+  listEntities,
   listProjects,
   listSnapshots,
+  listTemplates,
   publishEntity,
   rollbackEntity,
   upsertEntity,
@@ -15,12 +18,14 @@ import {
   type PublishResponse,
   type SnapshotDiff,
   type SnapshotRecord,
+  type TemplateRecord,
   type UrlEntity,
 } from '../api/apiClient';
-import type { GraphDocument } from '../domain/types';
+import type { BlueprintPreset, GraphDocument, TemplateEntry } from '../domain/types';
 
 export interface PublishWorkspaceParams {
   presetName: string;
+  matchRule?: string;
   baseHost: string;
   isPaginated: boolean;
   globalDoc: GraphDocument;
@@ -29,10 +34,43 @@ export interface PublishWorkspaceParams {
   variables: Record<string, unknown>;
 }
 
+export interface LoadedProjectState {
+  project: Project;
+  globalDoc: GraphDocument;
+  templates: TemplateEntry[];
+  overrideDoc?: GraphDocument;
+  variables: Record<string, unknown> | null;
+}
+
+function dedupeTemplates(records: TemplateRecord[]): TemplateEntry[] {
+  const byName = new Map<string, TemplateRecord>();
+  for (const rec of records) {
+    const prev = byName.get(rec.name);
+    if (!prev || rec.priority >= prev.priority) {
+      byName.set(rec.name, rec);
+    }
+  }
+  return Array.from(byName.values()).map((rec) => {
+    const rule =
+      typeof rec.match_rules?.rule === 'string' && rec.match_rules.rule.trim()
+        ? rec.match_rules.rule
+        : typeof rec.match_rules?.entity_type === 'string'
+          ? `post_type = ${rec.match_rules.entity_type}`
+          : 'post_type = page';
+    return {
+      id: rec.id,
+      name: rec.name,
+      matchRule: rule,
+      doc: rec.graph_ir,
+    };
+  });
+}
+
 export function useApiSync() {
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
   const [project, setProject] = useState<Project | null>(null);
   const [credentials, setCredentials] = useState<{ apiKey: string; hmacSecret: string } | null>(
     null,
@@ -50,9 +88,10 @@ export function useApiSync() {
     setApiOnline(ok);
     if (ok) {
       try {
-        const projects = await listProjects();
-        if (projects.length > 0) {
-          setProject((prev) => prev ?? projects[0]);
+        const list = await listProjects();
+        setProjects(list);
+        if (list.length > 0) {
+          setProject((prev) => prev ?? list[0]);
         }
       } catch {
         // ignore list failure during health probe
@@ -64,32 +103,6 @@ export function useApiSync() {
   useEffect(() => {
     void refreshHealth();
   }, [refreshHealth]);
-
-  const createNewProject = useCallback(async (name: string, allowedHost: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const created = await createProject({
-        name: name.trim(),
-        allowed_host: allowedHost.trim(),
-        default_locale: 'ru',
-        locales: ['ru', 'en'],
-        connector_type: 'manual',
-      });
-      setProject(created.project);
-      setCredentials({ apiKey: created.api_key, hmacSecret: created.hmac_secret });
-      setEntity(null);
-      setSnapshots([]);
-      setActiveLkgSnapshotId(null);
-      setLastPublish(null);
-      setDiff(null);
-      setApiOnline(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  }, []);
 
   const refreshSnapshotsAndDiff = useCallback(async (projectId: string, entityId: string) => {
     const list = await listSnapshots(projectId, entityId);
@@ -103,6 +116,178 @@ export function useApiSync() {
       setDiff(null);
     }
   }, []);
+
+  const loadProject = useCallback(
+    async (projectId: string): Promise<LoadedProjectState | null> => {
+      setBusy(true);
+      setError(null);
+      try {
+        let target = projects.find((p) => p.id === projectId);
+        if (!target) {
+          const all = await listProjects();
+          setProjects(all);
+          target = all.find((p) => p.id === projectId);
+        }
+        if (!target) {
+          throw new Error(`Проект ${projectId} не найден`);
+        }
+
+        const [globalRec, templateRecs, entityList] = await Promise.all([
+          getGlobal(target.id, target.default_locale),
+          listTemplates(target.id),
+          listEntities(target.id),
+        ]);
+
+        setProject(target);
+        setCredentials(null);
+        setLastPublish(null);
+
+        const firstEntity = entityList[0] ?? null;
+        setEntity(firstEntity);
+
+        if (firstEntity) {
+          await refreshSnapshotsAndDiff(target.id, firstEntity.id);
+        } else {
+          setSnapshots([]);
+          setActiveLkgSnapshotId(null);
+          setDiff(null);
+        }
+
+        return {
+          project: target,
+          globalDoc: globalRec?.graph_ir ?? { ir_version: 1, nodes: [] },
+          templates: dedupeTemplates(templateRecs),
+          variables:
+            firstEntity?.variables_mirror && Object.keys(firstEntity.variables_mirror).length > 0
+              ? firstEntity.variables_mirror
+              : null,
+        };
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        return null;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [projects, refreshSnapshotsAndDiff],
+  );
+
+  const createProjectFromBlueprint = useCallback(
+    async (input: {
+      name: string;
+      allowedHost: string;
+      blueprint: BlueprintPreset | null;
+    }): Promise<LoadedProjectState | null> => {
+      setBusy(true);
+      setError(null);
+      try {
+        const created = await createProject({
+          name: input.name.trim(),
+          allowed_host: input.allowedHost.trim(),
+          default_locale: 'ru',
+          locales: ['ru', 'en'],
+          connector_type: 'manual',
+        });
+
+        const bp = input.blueprint;
+        const globalDoc: GraphDocument = bp ? bp.global : { ir_version: 1, nodes: [] };
+        const templates: TemplateEntry[] = bp
+          ? bp.templates && bp.templates.length > 0
+            ? bp.templates
+            : [
+                {
+                  id: `tpl_${bp.id}`,
+                  name: bp.name,
+                  matchRule: 'post_type = page',
+                  doc: bp.template,
+                },
+              ]
+          : [
+              {
+                id: `tpl_blank_${Date.now().toString(36)}`,
+                name: 'Основной шаблон',
+                matchRule: 'post_type = page',
+                doc: { ir_version: 1, nodes: [] },
+              },
+            ];
+        const overrideDoc: GraphDocument = bp ? bp.overrideDoc : { ir_version: 1, nodes: [] };
+        const variables: Record<string, unknown> = bp
+          ? { ...bp.variables, 'site.url': `https://${created.project.allowed_host}` }
+          : {
+              'site.url': `https://${created.project.allowed_host}`,
+              'page.url': '/',
+            };
+
+        await upsertGlobal(created.project.id, created.project.default_locale, {
+          graph_ir: globalDoc,
+          variables: {},
+        });
+
+        for (let i = 0; i < templates.length; i += 1) {
+          const tpl = templates[i];
+          await createTemplate(created.project.id, {
+            name: tpl.name,
+            match_rules: { entity_type: 'page', rule: tpl.matchRule },
+            priority: 100 + i,
+            graph_ir: tpl.doc,
+          });
+        }
+
+        const rawPageUrl =
+          typeof variables['page.url'] === 'string' && variables['page.url'].trim()
+            ? variables['page.url'].trim()
+            : '/';
+        const canonicalUrl =
+          rawPageUrl.startsWith('http://') || rawPageUrl.startsWith('https://')
+            ? rawPageUrl
+            : `https://${created.project.allowed_host}${rawPageUrl.startsWith('/') ? '' : '/'}${rawPageUrl}`;
+
+        const savedEntity = await upsertEntity(created.project.id, {
+          source_id: 'wp:post:101',
+          canonical_url: canonicalUrl,
+          entity_type: 'page',
+          locale: created.project.default_locale,
+          is_paginated: bp?.isPaginated ?? false,
+          variables_mirror: variables,
+        });
+
+        await upsertOverride(created.project.id, savedEntity.id, {
+          override_ir: overrideDoc,
+        });
+
+        setProjects((prev) => [created.project, ...prev]);
+        setProject(created.project);
+        setCredentials({ apiKey: created.api_key, hmacSecret: created.hmac_secret });
+        setEntity(savedEntity);
+        setSnapshots([]);
+        setActiveLkgSnapshotId(null);
+        setLastPublish(null);
+        setDiff(null);
+        setApiOnline(true);
+
+        return {
+          project: created.project,
+          globalDoc,
+          templates,
+          overrideDoc,
+          variables,
+        };
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        return null;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [],
+  );
+
+  const createNewProject = useCallback(
+    async (name: string, allowedHost: string) => {
+      await createProjectFromBlueprint({ name, allowedHost, blueprint: null });
+    },
+    [createProjectFromBlueprint],
+  );
 
   const publishWorkspace = useCallback(
     async (params: PublishWorkspaceParams) => {
@@ -119,6 +304,7 @@ export function useApiSync() {
             connector_type: 'manual',
           });
           targetProject = created.project;
+          setProjects((prev) => [created.project, ...prev]);
           setProject(created.project);
           setCredentials({ apiKey: created.api_key, hmacSecret: created.hmac_secret });
         }
@@ -131,7 +317,10 @@ export function useApiSync() {
         templatePriorityRef.current += 1;
         await createTemplate(targetProject.id, {
           name: params.presetName,
-          match_rules: { entity_type: 'page' },
+          match_rules: {
+            entity_type: 'page',
+            ...(params.matchRule ? { rule: params.matchRule } : {}),
+          },
           priority: templatePriorityRef.current,
           graph_ir: params.templateDoc,
         });
@@ -214,6 +403,7 @@ export function useApiSync() {
     apiOnline,
     busy,
     error,
+    projects,
     project,
     credentials,
     entity,
@@ -223,6 +413,8 @@ export function useApiSync() {
     lastPublish,
     diff,
     refreshHealth,
+    loadProject,
+    createProjectFromBlueprint,
     createNewProject,
     publishWorkspace,
     loadDiff,
