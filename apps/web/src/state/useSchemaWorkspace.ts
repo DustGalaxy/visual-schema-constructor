@@ -24,6 +24,7 @@ import {
   type EntityRefOption,
 } from '../domain/vocabHelpers';
 import type {
+  BlueprintPreset,
   CompileOutcome,
   Diagnostic,
   EditorMode,
@@ -33,6 +34,7 @@ import type {
   NodeIr,
   RuleSet,
   SchemaVocab,
+  TemplateEntry,
 } from '../domain/types';
 import {
   compileAndValidate,
@@ -51,6 +53,8 @@ export interface SchemaWorkspaceState {
   editorMode: EditorMode;
   globalDoc: GraphDocument;
   templateDoc: GraphDocument;
+  templates: TemplateEntry[];
+  activeTemplate: TemplateEntry;
   overrideDoc: GraphDocument;
   variablesText: string;
   variablesParseError: string | null;
@@ -62,6 +66,7 @@ export interface SchemaWorkspaceState {
   blockTree: BlockTreeNode[];
   globalTree: BlockTreeNode[];
   templateTree: BlockTreeNode[];
+  templateTrees: Array<{ template: TemplateEntry; tree: BlockTreeNode[] }>;
   overrideTree: BlockTreeNode[];
   pageUrl: string;
   selectedBlockTarget: BlockTarget | null;
@@ -78,8 +83,23 @@ function firstNodePath(doc: GraphDocument): BlockPath | null {
   return first ? { nodeId: first.id, segments: [] } : null;
 }
 
+function resolveInitialTemplates(preset: BlueprintPreset): TemplateEntry[] {
+  if (preset.templates && preset.templates.length > 0) {
+    return preset.templates;
+  }
+  return [
+    {
+      id: `tpl_${preset.id}`,
+      name: preset.name,
+      matchRule: 'post_type = page',
+      doc: preset.template,
+    },
+  ];
+}
+
 export function useSchemaWorkspace() {
   const initial = BLUEPRINT_PRESETS[0];
+  const initialTemplates = resolveInitialTemplates(initial);
 
   const [ready, setReady] = useState(false);
   const [wasmError, setWasmError] = useState<string | null>(null);
@@ -91,7 +111,8 @@ export function useSchemaWorkspace() {
   const [editorMode, setEditorMode] = useState<EditorMode>('inspector');
 
   const [globalDoc, setGlobalDoc] = useState<GraphDocument>(initial.global);
-  const [templateDoc, setTemplateDoc] = useState<GraphDocument>(initial.template);
+  const [templates, setTemplates] = useState<TemplateEntry[]>(initialTemplates);
+  const [activeTemplateId, setActiveTemplateId] = useState<string>(initialTemplates[0].id);
   const [overrideDoc, setOverrideDoc] = useState<GraphDocument>(initial.overrideDoc);
   const [variablesText, setVariablesText] = useState(() =>
     JSON.stringify(initial.variables, null, 2),
@@ -143,6 +164,21 @@ export function useSchemaWorkspace() {
       };
     }
   }, [variablesText]);
+
+  const activeTemplate = useMemo(
+    () => templates.find((t) => t.id === activeTemplateId) ?? templates[0],
+    [templates, activeTemplateId],
+  );
+  const templateDoc = activeTemplate.doc;
+
+  const setTemplateDoc = useCallback(
+    (updater: (prev: GraphDocument) => GraphDocument) => {
+      setTemplates((prev) =>
+        prev.map((t) => (t.id === activeTemplate.id ? { ...t, doc: updater(t.doc) } : t)),
+      );
+    },
+    [activeTemplate.id],
+  );
 
   const activeLayerKey: LayerKey = activeTab === 'variables' ? 'template' : activeTab;
 
@@ -228,6 +264,19 @@ export function useSchemaWorkspace() {
     [templateDoc, compileOutcome, globalDoc],
   );
 
+  const templateTrees = useMemo(
+    () =>
+      templates.map((tpl) => ({
+        template: tpl,
+        tree: buildLayerBlockTree(
+          tpl.doc,
+          tpl.id === activeTemplate.id ? (compileOutcome?.diagnostics ?? []) : [],
+          [globalDoc],
+        ),
+      })),
+    [templates, activeTemplate.id, compileOutcome, globalDoc],
+  );
+
   const overrideTree = useMemo(
     () =>
       buildLayerBlockTree(overrideDoc, compileOutcome?.diagnostics ?? [], [globalDoc, templateDoc]),
@@ -279,16 +328,18 @@ export function useSchemaWorkspace() {
   const selectPreset = useCallback((id: string) => {
     const found = BLUEPRINT_PRESETS.find((p) => p.id === id);
     if (!found) return;
+    const nextTemplates = resolveInitialTemplates(found);
     setPresetId(found.id);
     setGlobalDoc(found.global);
-    setTemplateDoc(found.template);
+    setTemplates(nextTemplates);
+    setActiveTemplateId(nextTemplates[0].id);
     setOverrideDoc(found.overrideDoc);
     setVariablesText(JSON.stringify(found.variables, null, 2));
     setBaseHost(found.baseHost);
     setIsPaginated(found.isPaginated);
     setPreviousPrice(found.previousPrice !== null ? String(found.previousPrice) : '');
     setActiveTab('template');
-    setSelectedBlockPath(firstNodePath(found.template));
+    setSelectedBlockPath(firstNodePath(nextTemplates[0].doc));
   }, []);
 
   const switchTab = useCallback(
@@ -370,6 +421,103 @@ export function useSchemaWorkspace() {
     },
     [parsedVariables],
   );
+
+  const selectTemplate = useCallback(
+    (templateId: string) => {
+      const target = templates.find((t) => t.id === templateId);
+      if (!target) return;
+      setActiveTemplateId(templateId);
+      setActiveTab('template');
+      setSelectedBlockPath(firstNodePath(target.doc));
+    },
+    [templates],
+  );
+
+  const selectTemplateBlock = useCallback((templateId: string, path: BlockPath) => {
+    setActiveTemplateId(templateId);
+    setActiveTab('template');
+    setSelectedBlockPath(path);
+  }, []);
+
+  const addTemplate = useCallback(
+    (name: string, matchRule: string, initialSchemaType: string) => {
+      const tplId = `tpl_${Date.now().toString(36)}`;
+      const nodeId = `node_${initialSchemaType.toLowerCase()}_${Date.now().toString(36).slice(-4)}`;
+      const newTpl: TemplateEntry = {
+        id: tplId,
+        name: name.trim() || initialSchemaType,
+        matchRule: matchRule.trim() || `post_type = ${initialSchemaType.toLowerCase()}`,
+        doc: {
+          ir_version: 1,
+          nodes: [
+            {
+              id: nodeId,
+              '@id': `{{page.url}}#${initialSchemaType.toLowerCase()}`,
+              '@type': initialSchemaType,
+              fields: {
+                name: '{{wp.post_title}}',
+              },
+            },
+          ],
+        },
+      };
+      setTemplates((prev) => [...prev, newTpl]);
+      setActiveTemplateId(tplId);
+      setActiveTab('template');
+      setSelectedBlockPath({ nodeId, segments: [] });
+    },
+    [],
+  );
+
+  const updateTemplateMeta = useCallback(
+    (templateId: string, patch: { name?: string; matchRule?: string }) => {
+      setTemplates((prev) =>
+        prev.map((t) => (t.id === templateId ? { ...t, ...patch } : t)),
+      );
+    },
+    [],
+  );
+
+  const deleteTemplate = useCallback(
+    (templateId: string) => {
+      if (templates.length <= 1) return;
+      const remaining = templates.filter((t) => t.id !== templateId);
+      setTemplates(remaining);
+      if (activeTemplate.id === templateId && remaining[0]) {
+        setActiveTemplateId(remaining[0].id);
+        setSelectedBlockPath(firstNodePath(remaining[0].doc));
+      }
+    },
+    [templates, activeTemplate.id],
+  );
+
+  const addNodeToTemplate = useCallback((templateId: string, schemaType: string) => {
+    const id = `node_${schemaType.toLowerCase()}_${Date.now().toString(36).slice(-4)}`;
+    const newNode: NodeIr = {
+      id,
+      '@id': `{{page.url}}#${schemaType.toLowerCase()}`,
+      '@type': schemaType,
+      fields: {
+        name: '{{wp.post_title}}',
+      },
+    };
+    setTemplates((prev) =>
+      prev.map((t) =>
+        t.id === templateId ? { ...t, doc: { ...t.doc, nodes: [...t.doc.nodes, newNode] } } : t,
+      ),
+    );
+    setActiveTemplateId(templateId);
+    setActiveTab('template');
+    setSelectedBlockPath({ nodeId: id, segments: [] });
+  }, []);
+
+  const deleteBlockInTemplate = useCallback((templateId: string, path: BlockPath) => {
+    setTemplates((prev) =>
+      prev.map((t) =>
+        t.id === templateId ? { ...t, doc: deleteBlockAtPath(t.doc, path) } : t,
+      ),
+    );
+  }, []);
 
   const addNode = useCallback(
     (schemaType: string) => {
@@ -565,6 +713,8 @@ export function useSchemaWorkspace() {
       editorMode,
       globalDoc,
       templateDoc,
+      templates,
+      activeTemplate,
       overrideDoc,
       variablesText,
       variablesParseError,
@@ -576,6 +726,7 @@ export function useSchemaWorkspace() {
       blockTree,
       globalTree,
       templateTree,
+      templateTrees,
       overrideTree,
       pageUrl,
       selectedBlockTarget,
@@ -592,6 +743,13 @@ export function useSchemaWorkspace() {
       setEditorMode,
       selectBlockPath: setSelectedBlockPath,
       selectLayerBlock,
+      selectTemplate,
+      selectTemplateBlock,
+      addTemplate,
+      updateTemplateMeta,
+      deleteTemplate,
+      addNodeToTemplate,
+      deleteBlockInTemplate,
       addNode,
       addNodeToLayer,
       addOverrideForTarget,

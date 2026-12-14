@@ -38,7 +38,7 @@ export function App() {
     setOutputCollapsed(false);
     setOutputTab('releases');
     await apiSync.publishWorkspace({
-      presetName: currentPreset?.name ?? state.presetId,
+      presetName: state.activeTemplate.name || currentPreset?.name || state.presetId,
       baseHost: state.baseHost,
       isPaginated: state.isPaginated,
       globalDoc: state.globalDoc,
@@ -91,7 +91,7 @@ export function App() {
       ? `Весь сайт · ${state.baseHost}`
       : activeLayerKey === 'override'
         ? `URL · ${state.pageUrl}`
-        : 'Тип страниц (все привязанные URL)';
+        : `Шаблон «${state.activeTemplate.name}» · ${state.activeTemplate.matchRule}`;
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
@@ -116,7 +116,8 @@ export function App() {
         <LayerSidebar
           activeTab={state.activeTab}
           globalTree={state.globalTree}
-          templateTree={state.templateTree}
+          templateTrees={state.templateTrees}
+          activeTemplateId={state.activeTemplate.id}
           overrideTree={state.overrideTree}
           globalNodes={state.globalDoc.nodes}
           templateNodes={state.templateDoc.nodes}
@@ -126,9 +127,15 @@ export function App() {
           selectedBlockPath={state.selectedBlockPath}
           onSwitchTab={actions.switchTab}
           onSelectLayerBlock={actions.selectLayerBlock}
+          onSelectTemplate={actions.selectTemplate}
+          onSelectTemplateBlock={actions.selectTemplateBlock}
+          onAddTemplate={actions.addTemplate}
+          onDeleteTemplate={actions.deleteTemplate}
           onAddNodeToLayer={actions.addNodeToLayer}
+          onAddNodeToTemplate={actions.addNodeToTemplate}
           onAddOverrideForTarget={actions.addOverrideForTarget}
           onDeleteBlockInLayer={actions.deleteBlockInLayer}
+          onDeleteBlockInTemplate={actions.deleteBlockInTemplate}
           onChangePageUrl={actions.setPageUrl}
           onJumpToIdRef={actions.jumpToIdRef}
           onOpenGuide={() => setGuideOpen(true)}

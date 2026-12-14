@@ -86,6 +86,13 @@ export interface RuleSet {
   types: Record<string, TypeRule>;
 }
 
+export interface TemplateEntry {
+  id: string;
+  name: string;
+  matchRule: string;
+  doc: GraphDocument;
+}
+
 export interface BlueprintPreset {
   id: string;
   name: string;
@@ -95,6 +102,7 @@ export interface BlueprintPreset {
   previousPrice: number | null;
   global: GraphDocument;
   template: GraphDocument;
+  templates?: TemplateEntry[];
   overrideDoc: GraphDocument;
   variables: Record<string, unknown>;
 }
@@ -108,6 +116,7 @@ export const MVP_SCHEMA_TYPES = [
   'BlogPosting',
   'Product',
   'Service',
+  'Person',
   'FAQPage',
 ] as const;
 

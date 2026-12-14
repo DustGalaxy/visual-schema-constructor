@@ -17,12 +17,19 @@ import {
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { pathKey, type BlockPath, type BlockTreeNode } from '../domain/blockTree';
-import { MVP_SCHEMA_TYPES, type EditorTab, type LayerKey, type NodeIr } from '../domain/types';
+import {
+  MVP_SCHEMA_TYPES,
+  type EditorTab,
+  type LayerKey,
+  type NodeIr,
+  type TemplateEntry,
+} from '../domain/types';
 
 interface LayerSidebarProps {
   activeTab: EditorTab;
   globalTree: BlockTreeNode[];
-  templateTree: BlockTreeNode[];
+  templateTrees: Array<{ template: TemplateEntry; tree: BlockTreeNode[] }>;
+  activeTemplateId: string;
   overrideTree: BlockTreeNode[];
   globalNodes: NodeIr[];
   templateNodes: NodeIr[];
@@ -32,9 +39,15 @@ interface LayerSidebarProps {
   selectedBlockPath: BlockPath | null;
   onSwitchTab: (tab: EditorTab) => void;
   onSelectLayerBlock: (layer: LayerKey, path: BlockPath) => void;
+  onSelectTemplate: (templateId: string) => void;
+  onSelectTemplateBlock: (templateId: string, path: BlockPath) => void;
+  onAddTemplate: (name: string, matchRule: string, initialSchemaType: string) => void;
+  onDeleteTemplate: (templateId: string) => void;
   onAddNodeToLayer: (layer: LayerKey, schemaType: string) => void;
+  onAddNodeToTemplate: (templateId: string, schemaType: string) => void;
   onAddOverrideForTarget: (targetNodeId: string) => void;
   onDeleteBlockInLayer: (layer: LayerKey, path: BlockPath) => void;
+  onDeleteBlockInTemplate: (templateId: string, path: BlockPath) => void;
   onChangePageUrl: (nextUrl: string) => void;
   onJumpToIdRef: (idRef: string) => void;
   onOpenGuide: () => void;
@@ -70,8 +83,8 @@ interface TreeRowProps {
   collapsedKeys: Set<string>;
   originBadge?: ReactNode;
   onToggleExpand: (key: string) => void;
-  onSelect: (layer: LayerKey, path: BlockPath) => void;
-  onDelete: (layer: LayerKey, path: BlockPath) => void;
+  onSelect: (path: BlockPath) => void;
+  onDelete: (path: BlockPath) => void;
   onJumpToIdRef: (idRef: string) => void;
 }
 
@@ -129,7 +142,7 @@ function TreeRow({
 
         <button
           type="button"
-          onClick={() => onSelect(layer, node.path)}
+          onClick={() => onSelect(node.path)}
           className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
         >
           <NodeIcon kind={node.kind} />
@@ -207,7 +220,7 @@ function TreeRow({
           title="Удалить блок"
           onClick={(e) => {
             e.stopPropagation();
-            onDelete(layer, node.path);
+            onDelete(node.path);
           }}
           className="rounded p-0.5 text-slate-500 opacity-0 transition hover:bg-rose-500/15 hover:text-rose-400 group-hover:opacity-100"
         >
@@ -241,7 +254,8 @@ function TreeRow({
 export function LayerSidebar({
   activeTab,
   globalTree,
-  templateTree,
+  templateTrees,
+  activeTemplateId,
   overrideTree,
   globalNodes,
   templateNodes,
@@ -251,9 +265,15 @@ export function LayerSidebar({
   selectedBlockPath,
   onSwitchTab,
   onSelectLayerBlock,
+  onSelectTemplate,
+  onSelectTemplateBlock,
+  onAddTemplate,
+  onDeleteTemplate,
   onAddNodeToLayer,
+  onAddNodeToTemplate,
   onAddOverrideForTarget,
   onDeleteBlockInLayer,
+  onDeleteBlockInTemplate,
   onChangePageUrl,
   onJumpToIdRef,
   onOpenGuide,
@@ -265,10 +285,14 @@ export function LayerSidebar({
     override: false,
   });
 
+  const [newTplOpen, setNewTplOpen] = useState(false);
+  const [newTplName, setNewTplName] = useState('');
+  const [newTplRule, setNewTplRule] = useState('post_type = ');
+  const [newTplType, setNewTplType] = useState<string>('BlogPosting');
+
   const selectedKey = selectedBlockPath ? pathKey(selectedBlockPath) : null;
   const globalNodeIds = new Set(globalNodes.map((n) => n.id));
   const templateNodeIds = new Set(templateNodes.map((n) => n.id));
-  const templateTypesSummary = templateNodes.map(extractTypeName).join(', ');
   const cleanPagePath = pageUrl.split('?')[0] || '/';
 
   const toggleExpand = (key: string) => {
@@ -282,6 +306,14 @@ export function LayerSidebar({
 
   const toggleSection = (layer: LayerKey) => {
     setCollapsedSections((prev) => ({ ...prev, [layer]: !prev[layer] }));
+  };
+
+  const handleCreateTemplate = () => {
+    if (!newTplName.trim()) return;
+    onAddTemplate(newTplName, newTplRule, newTplType);
+    setNewTplName('');
+    setNewTplRule('post_type = ');
+    setNewTplOpen(false);
   };
 
   const originBadgeForOverride = (nodeId: string) => {
@@ -426,8 +458,8 @@ export function LayerSidebar({
                   selectedKey={selectedKey}
                   collapsedKeys={collapsedKeys}
                   onToggleExpand={toggleExpand}
-                  onSelect={onSelectLayerBlock}
-                  onDelete={onDeleteBlockInLayer}
+                  onSelect={(p) => onSelectLayerBlock('global', p)}
+                  onDelete={(p) => onDeleteBlockInLayer('global', p)}
                   onJumpToIdRef={onJumpToIdRef}
                 />
               ))}
@@ -453,57 +485,157 @@ export function LayerSidebar({
                 Templates
               </span>
               <span className="rounded bg-slate-800 px-1 py-px text-[10px] text-slate-400">
-                {templateTree.length}
+                {templateTrees.length}
               </span>
             </button>
 
-            <div className="relative group">
-              <button
-                type="button"
-                className="inline-flex items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
+            <button
+              type="button"
+              onClick={() => setNewTplOpen((v) => !v)}
+              className="inline-flex items-center gap-0.5 rounded bg-indigo-600/20 px-1.5 py-0.5 text-[10px] font-medium text-indigo-200 ring-1 ring-indigo-500/40 hover:bg-indigo-600/30"
+            >
+              <Plus className="h-3 w-3" /> Шаблон
+            </button>
+          </div>
+
+          {newTplOpen && (
+            <div className="mx-2 mb-2 space-y-1.5 rounded-md border border-indigo-500/30 bg-slate-950/90 p-2 text-[11px]">
+              <input
+                type="text"
+                value={newTplName}
+                onChange={(e) => setNewTplName(e.target.value)}
+                placeholder="Название (напр. Услуга)"
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={newTplRule}
+                onChange={(e) => setNewTplRule(e.target.value)}
+                placeholder="post_type = service или /services/*"
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[11px] text-slate-200 focus:border-indigo-500 focus:outline-none"
+              />
+              <select
+                value={newTplType}
+                onChange={(e) => setNewTplType(e.target.value)}
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100"
               >
-                <Plus className="h-3 w-3" /> Элемент
-              </button>
-              <div className="invisible absolute right-0 top-full z-20 mt-1 w-40 rounded-md border border-slate-700 bg-slate-900 p-1 shadow-xl group-hover:visible group-focus-within:visible">
-                {MVP_SCHEMA_TYPES.map((typeName) => (
-                  <button
-                    key={typeName}
-                    type="button"
-                    onClick={() => onAddNodeToLayer('template', typeName)}
-                    className="block w-full rounded px-2 py-1 text-left text-xs text-slate-200 hover:bg-indigo-600/25"
-                  >
-                    + {typeName}
-                  </button>
+                {MVP_SCHEMA_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    Стартовый тип: {t}
+                  </option>
                 ))}
+              </select>
+              <div className="flex justify-end gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setNewTplOpen(false)}
+                  className="rounded px-2 py-0.5 text-slate-400 hover:bg-slate-800"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="button"
+                  disabled={!newTplName.trim()}
+                  onClick={handleCreateTemplate}
+                  className="rounded bg-indigo-600 px-2 py-0.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
+                >
+                  Создать
+                </button>
               </div>
             </div>
-          </div>
-
-          <div className="px-3 pb-1 text-[10px] text-slate-500 truncate">
-            Тип страниц ·{' '}
-            <span className="font-mono text-indigo-300/80">
-              {templateTypesSummary || 'не задан'}
-            </span>
-          </div>
+          )}
 
           {!collapsedSections.template && (
-            <ul className="space-y-0.5 px-1.5 pb-1">
-              {templateTree.map((node) => (
-                <TreeRow
-                  key={`template-${node.key}`}
-                  node={node}
-                  layer="template"
-                  isActiveLayer={activeTab === 'template'}
-                  depth={0}
-                  selectedKey={selectedKey}
-                  collapsedKeys={collapsedKeys}
-                  onToggleExpand={toggleExpand}
-                  onSelect={onSelectLayerBlock}
-                  onDelete={onDeleteBlockInLayer}
-                  onJumpToIdRef={onJumpToIdRef}
-                />
-              ))}
-            </ul>
+            <div className="space-y-1.5 px-1.5 pb-1">
+              {templateTrees.map(({ template, tree }) => {
+                const isTplActive = template.id === activeTemplateId;
+                return (
+                  <div
+                    key={template.id}
+                    className={`rounded-md py-1 transition ${
+                      isTplActive
+                        ? 'border-l-2 border-indigo-400 bg-indigo-500/5 pl-1'
+                        : 'pl-1.5 opacity-85 hover:opacity-100'
+                    }`}
+                  >
+                    <div className="group flex items-center justify-between gap-1 px-1 pb-0.5">
+                      <button
+                        type="button"
+                        onClick={() => onSelectTemplate(template.id)}
+                        className="flex min-w-0 flex-1 flex-col text-left"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-[11px] font-semibold text-slate-200">
+                            {template.name}
+                          </span>
+                          {isTplActive && (
+                            <span className="rounded bg-indigo-500/20 px-1 py-px text-[9px] text-indigo-300">
+                              активен
+                            </span>
+                          )}
+                        </div>
+                        <span className="truncate font-mono text-[9px] text-indigo-300/75">
+                          {template.matchRule}
+                        </span>
+                      </button>
+
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <div className="relative group/add">
+                          <button
+                            type="button"
+                            title={`Добавить элемент в «${template.name}»`}
+                            className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-indigo-300"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                          <div className="invisible absolute right-0 top-full z-20 mt-0.5 w-40 rounded-md border border-slate-700 bg-slate-900 p-1 shadow-xl group-hover/add:visible group-focus-within/add:visible">
+                            {MVP_SCHEMA_TYPES.map((typeName) => (
+                              <button
+                                key={typeName}
+                                type="button"
+                                onClick={() => onAddNodeToTemplate(template.id, typeName)}
+                                className="block w-full rounded px-2 py-1 text-left text-xs text-slate-200 hover:bg-indigo-600/25"
+                              >
+                                + {typeName}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {templateTrees.length > 1 && (
+                          <button
+                            type="button"
+                            title="Удалить шаблон"
+                            onClick={() => onDeleteTemplate(template.id)}
+                            className="rounded p-0.5 text-slate-500 opacity-0 transition hover:bg-rose-500/15 hover:text-rose-400 group-hover:opacity-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <ul className="space-y-0.5">
+                      {tree.map((node) => (
+                        <TreeRow
+                          key={`${template.id}-${node.key}`}
+                          node={node}
+                          layer="template"
+                          isActiveLayer={activeTab === 'template' && isTplActive}
+                          depth={0}
+                          selectedKey={selectedKey}
+                          collapsedKeys={collapsedKeys}
+                          onToggleExpand={toggleExpand}
+                          onSelect={(p) => onSelectTemplateBlock(template.id, p)}
+                          onDelete={(p) => onDeleteBlockInTemplate(template.id, p)}
+                          onJumpToIdRef={onJumpToIdRef}
+                        />
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </section>
       </div>
@@ -617,8 +749,8 @@ export function LayerSidebar({
                     collapsedKeys={collapsedKeys}
                     originBadge={originBadgeForOverride(node.path.nodeId)}
                     onToggleExpand={toggleExpand}
-                    onSelect={onSelectLayerBlock}
-                    onDelete={onDeleteBlockInLayer}
+                    onSelect={(p) => onSelectLayerBlock('override', p)}
+                    onDelete={(p) => onDeleteBlockInLayer('override', p)}
                     onJumpToIdRef={onJumpToIdRef}
                   />
                 ))}

@@ -87,6 +87,84 @@ export const BLUEPRINT_PRESETS: BlueprintPreset[] = [
         },
       ],
     },
+    templates: [
+      {
+        id: 'tpl_product',
+        name: 'Товар',
+        matchRule: 'post_type = product',
+        doc: {
+          ir_version: 1,
+          nodes: [
+            {
+              id: 'node_product',
+              '@id': '{{page.url}}#product',
+              '@type': 'Product',
+              fields: {
+                name: '{{wc.title | wp.post_title}} — {{global.brand_name}}',
+                description:
+                  'Закажите {{wp.post_title}}: {{wp.post_excerpt}} Гарантия качества от {{global.brand_name}}.',
+                image: '{{wp.featured_image}}',
+                sku: 'SKU-{{wc.sku}}',
+                url: 'https://shop.example.com/products/seo-audit-pro/',
+                brand: { '@id': '{{site.url}}/#organization' },
+                offers: {
+                  '@type': 'Offer',
+                  price: '{{wc.sale_price | wc.price | "0"}}',
+                  priceCurrency: '{{wc.currency | global.currency | "USD"}}',
+                  availability: 'https://schema.org/InStock',
+                  url: '{{page.url}}',
+                },
+              },
+            },
+            {
+              id: 'node_faq',
+              '@id': '{{page.url}}#faq',
+              '@type': 'FAQPage',
+              $if: 'acf.faq_items',
+              fields: {
+                mainEntity: {
+                  $repeat: {
+                    source: 'acf.faq_items',
+                    on_invalid: 'skip_warn',
+                    template: {
+                      '@type': 'Question',
+                      name: '{{item.question}}',
+                      acceptedAnswer: {
+                        '@type': 'Answer',
+                        text: '{{item.answer}}',
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+      {
+        id: 'tpl_employee',
+        name: 'Сотрудник',
+        matchRule: 'post_type = employee',
+        doc: {
+          ir_version: 1,
+          nodes: [
+            {
+              id: 'node_person',
+              '@id': '{{page.url}}#person',
+              '@type': 'Person',
+              fields: {
+                name: '{{wp.author_name | wp.post_title}}',
+                description: '{{wp.post_excerpt}}',
+                url: '{{page.url}}',
+                image: '{{wp.featured_image}}',
+                email: 'team@shop.example.com',
+                telephone: '{{global.phone}}',
+              },
+            },
+          ],
+        },
+      },
+    ],
     variables: {
       'site.url': 'https://shop.example.com',
       'page.url': '/products/seo-audit-pro/?utm_source=google',
@@ -100,6 +178,7 @@ export const BLUEPRINT_PRESETS: BlueprintPreset[] = [
       'wc.sale_price': '',
       'wc.price': '450,00',
       'wc.currency': 'usd',
+      'wp.author_name': 'Алексей Коваленко',
       'acf.faq_items': [
         {
           question: 'Сколько длится аудит?',
@@ -180,6 +259,48 @@ export const BLUEPRINT_PRESETS: BlueprintPreset[] = [
       ir_version: 1,
       nodes: [],
     },
+    templates: [
+      {
+        id: 'tpl_service',
+        name: 'Услуга',
+        matchRule: 'post_type = service',
+        doc: {
+          ir_version: 1,
+          nodes: [
+            {
+              id: 'node_service',
+              '@id': '{{page.url}}#service',
+              '@type': 'Service',
+              fields: {
+                name: '{{wp.post_title}}',
+                serviceType: 'Technical SEO & Schema Ops',
+                provider: { '@id': '{{site.url}}/#localbusiness' },
+                description: '{{wp.post_excerpt}}',
+              },
+            },
+            {
+              id: 'node_breadcrumbs',
+              '@id': '{{page.url}}#breadcrumbs',
+              '@type': 'BreadcrumbList',
+              fields: {
+                itemListElement: {
+                  $repeat: {
+                    source: 'wp.breadcrumbs',
+                    on_invalid: 'skip_warn',
+                    template: {
+                      '@type': 'ListItem',
+                      position: '{{item.position}}',
+                      name: '{{item.name}}',
+                      item: '{{item.url}}',
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    ],
     variables: {
       'site.url': 'https://studio.example.com',
       'page.url': 'https://studio.example.com/services/schema-implementation/',
@@ -251,6 +372,34 @@ export const BLUEPRINT_PRESETS: BlueprintPreset[] = [
       ir_version: 1,
       nodes: [],
     },
+    templates: [
+      {
+        id: 'tpl_blog',
+        name: 'Статья блога',
+        matchRule: 'post_type = post',
+        doc: {
+          ir_version: 1,
+          nodes: [
+            {
+              id: 'node_article',
+              '@id': '{{page.url}}#article',
+              '@type': 'BlogPosting',
+              fields: {
+                headline: '{{wp.post_title}}',
+                image: '{{wp.featured_image}}',
+                datePublished: '{{wp.post_date}}',
+                dateModified: '{{wp.post_modified}}',
+                author: {
+                  '@type': 'Person',
+                  name: '{{wp.author_name}}',
+                },
+                publisher: { '@id': '{{site.url}}/#organization' },
+              },
+            },
+          ],
+        },
+      },
+    ],
     variables: {
       'site.url': 'https://blog.example.com',
       'page.url': 'https://blog.example.com/guides/json-ld-architecture/',
