@@ -15,22 +15,27 @@ import {
   Trash2,
   Variable,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { pathKey, type BlockPath, type BlockTreeNode } from '../domain/blockTree';
-import { LAYER_META } from '../domain/layerMeta';
-import { MVP_SCHEMA_TYPES, type EditorTab } from '../domain/types';
+import { MVP_SCHEMA_TYPES, type EditorTab, type LayerKey, type NodeIr } from '../domain/types';
 
 interface LayerSidebarProps {
   activeTab: EditorTab;
-  globalCount: number;
-  templateCount: number;
-  overrideCount: number;
-  blockTree: BlockTreeNode[];
+  globalTree: BlockTreeNode[];
+  templateTree: BlockTreeNode[];
+  overrideTree: BlockTreeNode[];
+  globalNodes: NodeIr[];
+  templateNodes: NodeIr[];
+  baseHost: string;
+  pageUrl: string;
+  variablesCount: number;
   selectedBlockPath: BlockPath | null;
   onSwitchTab: (tab: EditorTab) => void;
-  onSelectBlockPath: (path: BlockPath) => void;
-  onAddNode: (schemaType: string) => void;
-  onDeleteBlock: (path: BlockPath) => void;
+  onSelectLayerBlock: (layer: LayerKey, path: BlockPath) => void;
+  onAddNodeToLayer: (layer: LayerKey, schemaType: string) => void;
+  onAddOverrideForTarget: (targetNodeId: string) => void;
+  onDeleteBlockInLayer: (layer: LayerKey, path: BlockPath) => void;
+  onChangePageUrl: (nextUrl: string) => void;
   onJumpToIdRef: (idRef: string) => void;
   onOpenGuide: () => void;
 }
@@ -48,22 +53,36 @@ function NodeIcon({ kind }: { kind: BlockTreeNode['kind'] }) {
   }
 }
 
+function extractTypeName(node: NodeIr): string {
+  if (typeof node['@type'] === 'string') return node['@type'];
+  if (Array.isArray(node['@type']) && typeof node['@type'][0] === 'string') {
+    return node['@type'][0];
+  }
+  return node.id;
+}
+
 interface TreeRowProps {
   node: BlockTreeNode;
+  layer: LayerKey;
+  isActiveLayer: boolean;
   depth: number;
   selectedKey: string | null;
   collapsedKeys: Set<string>;
+  originBadge?: ReactNode;
   onToggleExpand: (key: string) => void;
-  onSelect: (path: BlockPath) => void;
-  onDelete: (path: BlockPath) => void;
+  onSelect: (layer: LayerKey, path: BlockPath) => void;
+  onDelete: (layer: LayerKey, path: BlockPath) => void;
   onJumpToIdRef: (idRef: string) => void;
 }
 
 function TreeRow({
   node,
+  layer,
+  isActiveLayer,
   depth,
   selectedKey,
   collapsedKeys,
+  originBadge,
   onToggleExpand,
   onSelect,
   onDelete,
@@ -71,16 +90,21 @@ function TreeRow({
 }: TreeRowProps) {
   const hasChildren = node.children.length > 0;
   const isExpanded = !collapsedKeys.has(node.key);
-  const isSelected = selectedKey === node.key;
+  const isSelected = isActiveLayer && selectedKey === node.key;
+
+  const selectedRing =
+    layer === 'global'
+      ? 'bg-sky-500/15 text-slate-100 ring-1 ring-sky-500/50'
+      : layer === 'override'
+        ? 'bg-amber-500/15 text-slate-100 ring-1 ring-amber-500/50'
+        : 'bg-indigo-600/20 text-slate-100 ring-1 ring-indigo-500/50';
 
   return (
     <li>
       <div
-        style={{ paddingLeft: `${depth * 14 + 6}px` }}
-        className={`group flex items-center gap-1 rounded-md py-1 pr-1.5 text-xs transition ${
-          isSelected
-            ? 'bg-indigo-600/20 text-slate-100 ring-1 ring-indigo-500/50'
-            : 'text-slate-300 hover:bg-slate-800/70'
+        style={{ paddingLeft: `${depth * 12 + 4}px` }}
+        className={`group flex items-center gap-1 rounded-md py-1 pr-1 text-xs transition ${
+          isSelected ? selectedRing : 'text-slate-300 hover:bg-slate-800/70'
         }`}
       >
         {hasChildren ? (
@@ -100,18 +124,19 @@ function TreeRow({
             )}
           </button>
         ) : (
-          <span className="w-4 shrink-0" />
+          <span className="w-3.5 shrink-0" />
         )}
 
         <button
           type="button"
-          onClick={() => onSelect(node.path)}
+          onClick={() => onSelect(layer, node.path)}
           className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
         >
           <NodeIcon kind={node.kind} />
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 truncate">
+            <div className="flex items-center gap-1 truncate">
               <span className="truncate font-medium">{node.label}</span>
+              {originBadge}
               {node.kind !== 'root' && node.schemaType && (
                 <span className="truncate rounded bg-slate-800/90 px-1 py-0.2 text-[10px] text-slate-400">
                   {node.schemaType}
@@ -136,21 +161,21 @@ function TreeRow({
             {node.errorCount > 0 && (
               <span
                 title={`${node.errorCount} ошиб.`}
-                className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300"
+                className="rounded bg-rose-500/20 px-1 py-0.5 text-[10px] font-semibold text-rose-300"
               >
                 {node.errorCount}
               </span>
             )}
             {node.warningCount > 0 && (
               <span
-                title={`${node.warningCount} предупр.`}
-                className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"
+                title={`${node.warningCount} предукр.`}
+                className="rounded bg-amber-500/20 px-1 py-0.5 text-[10px] font-semibold text-amber-300"
               >
                 {node.warningCount}
               </span>
             )}
             {node.errorCount === 0 && node.warningCount === 0 && (
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400/80" />
+              <CheckCircle2 className="h-3 w-3 text-emerald-400/80" />
             )}
           </div>
         )}
@@ -161,22 +186,22 @@ function TreeRow({
             title={`Перейти к ${node.targetIdRef}`}
             onClick={(e) => {
               e.stopPropagation();
-              onJumpToIdRef(node.targetIdRef!);
+              if (node.targetIdRef) onJumpToIdRef(node.targetIdRef);
             }}
-            className="rounded p-0.5 text-sky-400 hover:bg-sky-500/15"
+            className="rounded p-0.5 text-sky-400 hover:bg-sky-500/20"
           >
-            <ArrowUpRight className="h-3.5 w-3.5" />
+            <ArrowUpRight className="h-3 w-3" />
           </button>
         )}
 
         <button
           type="button"
+          title="Удалить блок"
           onClick={(e) => {
             e.stopPropagation();
-            onDelete(node.path);
+            onDelete(layer, node.path);
           }}
-          title="Удалить блок"
-          className="rounded p-0.5 text-slate-500 opacity-0 hover:bg-rose-500/10 hover:text-rose-400 group-hover:opacity-100 focus:opacity-100"
+          className="rounded p-0.5 text-slate-500 opacity-0 transition hover:bg-rose-500/15 hover:text-rose-400 group-hover:opacity-100"
         >
           <Trash2 className="h-3 w-3" />
         </button>
@@ -188,6 +213,8 @@ function TreeRow({
             <TreeRow
               key={child.key}
               node={child}
+              layer={layer}
+              isActiveLayer={isActiveLayer}
               depth={depth + 1}
               selectedKey={selectedKey}
               collapsedKeys={collapsedKeys}
@@ -205,43 +232,36 @@ function TreeRow({
 
 export function LayerSidebar({
   activeTab,
-  globalCount,
-  templateCount,
-  overrideCount,
-  blockTree,
+  globalTree,
+  templateTree,
+  overrideTree,
+  globalNodes,
+  templateNodes,
+  baseHost,
+  pageUrl,
+  variablesCount,
   selectedBlockPath,
   onSwitchTab,
-  onSelectBlockPath,
-  onAddNode,
-  onDeleteBlock,
+  onSelectLayerBlock,
+  onAddNodeToLayer,
+  onAddOverrideForTarget,
+  onDeleteBlockInLayer,
+  onChangePageUrl,
   onJumpToIdRef,
   onOpenGuide,
 }: LayerSidebarProps) {
   const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(() => new Set());
-
-  const tabs: Array<{ id: EditorTab; badge?: number }> = [
-    { id: 'global', badge: globalCount },
-    { id: 'template', badge: templateCount },
-    { id: 'override', badge: overrideCount },
-    { id: 'variables' },
-  ];
-
-  const tabIcon = (id: EditorTab) => {
-    switch (id) {
-      case 'global':
-        return <Globe className="h-3.5 w-3.5 shrink-0" />;
-      case 'template':
-        return <FileCode className="h-3.5 w-3.5 shrink-0" />;
-      case 'override':
-        return <Sliders className="h-3.5 w-3.5 shrink-0" />;
-      case 'variables':
-        return <Variable className="h-3.5 w-3.5 shrink-0" />;
-    }
-  };
-
-  const activeMeta = LAYER_META[activeTab];
+  const [collapsedSections, setCollapsedSections] = useState<Record<LayerKey, boolean>>({
+    global: false,
+    template: false,
+    override: false,
+  });
 
   const selectedKey = selectedBlockPath ? pathKey(selectedBlockPath) : null;
+  const globalNodeIds = new Set(globalNodes.map((n) => n.id));
+  const templateNodeIds = new Set(templateNodes.map((n) => n.id));
+  const templateTypesSummary = templateNodes.map(extractTypeName).join(', ');
+  const cleanPagePath = pageUrl.split('?')[0] || '/';
 
   const toggleExpand = (key: string) => {
     setCollapsedKeys((prev) => {
@@ -252,149 +272,353 @@ export function LayerSidebar({
     });
   };
 
+  const toggleSection = (layer: LayerKey) => {
+    setCollapsedSections((prev) => ({ ...prev, [layer]: !prev[layer] }));
+  };
+
+  const originBadgeForOverride = (nodeId: string) => {
+    if (globalNodeIds.has(nodeId)) {
+      return (
+        <span
+          title="Переопределяет элемент из Global"
+          className="shrink-0 rounded bg-sky-500/15 px-1 py-px text-[9px] font-medium text-sky-300"
+        >
+          ← Global
+        </span>
+      );
+    }
+    if (templateNodeIds.has(nodeId)) {
+      return (
+        <span
+          title="Переопределяет элемент из Template"
+          className="shrink-0 rounded bg-indigo-500/15 px-1 py-px text-[9px] font-medium text-indigo-300"
+        >
+          ← Template
+        </span>
+      );
+    }
+    return (
+      <span
+        title="Добавлен только для этого URL"
+        className="shrink-0 rounded bg-amber-500/15 px-1 py-px text-[9px] font-medium text-amber-300"
+      >
+        на URL
+      </span>
+    );
+  };
+
   return (
     <aside className="flex w-72 shrink-0 flex-col border-r border-slate-800 bg-slate-900/50">
-      <div className="grid grid-cols-2 gap-1 border-b border-slate-800 p-2">
-        {tabs.map((tab) => {
-          const active = activeTab === tab.id;
-          const meta = LAYER_META[tab.id];
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              title={meta.shortHint}
-              onClick={() => onSwitchTab(tab.id)}
-              className={`flex items-start justify-between rounded-md px-2 py-1.5 text-left transition ${
-                active
-                  ? meta.activeTabClass
-                  : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-              }`}
-            >
-              <div className="flex min-w-0 items-start gap-1.5">
-                <span className="mt-0.5">{tabIcon(tab.id)}</span>
-                <div className="min-w-0">
-                  <div className="text-xs font-medium leading-tight">{meta.title}</div>
-                  <div className="truncate text-[10px] opacity-75 leading-tight">
-                    {meta.subtitle}
-                  </div>
-                </div>
+      {/* 1. TOP BLOCK: Variables (separate) */}
+      <div className="shrink-0 border-b border-slate-800 p-2">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => onSwitchTab('variables')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onSwitchTab('variables');
+            }
+          }}
+          className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 transition ${
+            activeTab === 'variables'
+              ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-100 ring-1 ring-emerald-500/30'
+              : 'border-slate-800 bg-slate-950/60 text-slate-200 hover:border-slate-700 hover:bg-slate-800/70'
+          }`}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <Variable className="h-4 w-4 shrink-0 text-emerald-400" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-semibold">Переменные</span>
+                <span className="rounded bg-slate-800 px-1.5 py-px font-mono text-[10px] text-emerald-300">
+                  {variablesCount}
+                </span>
               </div>
-              {tab.badge !== undefined && (
-                <span className="ml-1 shrink-0 rounded bg-slate-800/90 px-1.5 py-0.5 text-[10px] text-slate-300">
-                  {tab.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Inheritance breadcrumb + inline layer hint */}
-      <div className="border-b border-slate-800 bg-slate-950/50 px-2.5 py-1.5 space-y-1">
-        <div className="flex items-center justify-between gap-1">
-          <div className="flex items-center gap-1 text-[10px]">
-            {(['global', 'template', 'override'] as const).map((layer, idx) => {
-              const m = LAYER_META[layer];
-              const isCurr = activeTab === layer;
-              return (
-                <span key={layer} className="inline-flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => onSwitchTab(layer)}
-                    className={`rounded px-1 py-px font-medium transition ${
-                      isCurr
-                        ? m.badgeClass
-                        : 'text-slate-500 hover:bg-slate-800 hover:text-slate-300'
-                    }`}
-                  >
-                    {m.title}
-                  </button>
-                  {idx < 2 && <span className="text-slate-600">→</span>}
-                </span>
-              );
-            })}
+              <div className="truncate font-mono text-[10px] text-slate-400">
+                {baseHost || 'host'} · {cleanPagePath}
+              </div>
+            </div>
           </div>
+
           <button
             type="button"
-            onClick={onOpenGuide}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenGuide();
+            }}
             title="Как работают слои?"
-            className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-indigo-300"
+            className="shrink-0 rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-indigo-300"
           >
             <HelpCircle className="h-3.5 w-3.5" />
           </button>
         </div>
-        <p className="text-[10px] leading-snug text-slate-400">{activeMeta.shortHint}</p>
       </div>
 
-      {activeTab === 'variables' ? (
-        <div className="p-3 text-xs text-slate-400 leading-relaxed">
-          <p className="font-medium text-slate-200 mb-1">Контекст страницы</p>
-          <p>
-            Здесь задаются <code className="text-indigo-300">base_host</code>, флаг пагинации и
-            JSON-переменные для Live Variable Preview (как их присылает WordPress или Edge).
-          </p>
-        </div>
-      ) : (
-        <div className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex items-center justify-between border-b border-slate-800/80 px-3 py-2">
-            <div>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
-                Иерархия блоков
-              </span>
-              <span className="ml-1.5 text-[11px] text-slate-500">
-                ({blockTree.length} эл.)
-              </span>
-            </div>
-            <select
-              aria-label="Добавить элемент"
-              value=""
-              onChange={(e) => {
-                if (e.target.value) {
-                  onAddNode(e.target.value);
-                  e.target.value = '';
-                }
-              }}
-              className="rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[11px] text-slate-200 focus:border-indigo-500 focus:outline-none"
+      {/* 2. MIDDLE SCROLLABLE TREE: GLOBAL -> TEMPLATES */}
+      <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-800/70">
+        {/* GLOBAL Section */}
+        <section className="py-1.5">
+          <div className="flex items-center justify-between gap-1 px-2.5 py-1">
+            <button
+              type="button"
+              onClick={() => toggleSection('global')}
+              className="flex min-w-0 items-center gap-1.5 text-left"
             >
-              <option value="">+ Элемент</option>
-              {MVP_SCHEMA_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
+              {collapsedSections.global ? (
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+              )}
+              <Globe className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
+                Global
+              </span>
+              <span className="rounded bg-slate-800 px-1 py-px text-[10px] text-slate-400">
+                {globalTree.length}
+              </span>
+            </button>
+
+            <div className="relative group">
+              <button
+                type="button"
+                className="inline-flex items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
+              >
+                <Plus className="h-3 w-3" /> Элемент
+              </button>
+              <div className="invisible absolute right-0 top-full z-20 mt-1 w-40 rounded-md border border-slate-700 bg-slate-900 p-1 shadow-xl group-hover:visible group-focus-within:visible">
+                {MVP_SCHEMA_TYPES.map((typeName) => (
+                  <button
+                    key={typeName}
+                    type="button"
+                    onClick={() => onAddNodeToLayer('global', typeName)}
+                    className="block w-full rounded px-2 py-1 text-left text-xs text-slate-200 hover:bg-sky-600/25"
+                  >
+                    + {typeName}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
-          <ul className="flex-1 space-y-1 overflow-y-auto p-2">
-            {blockTree.length === 0 ? (
-              <li className="rounded-md border border-dashed border-slate-800 p-3 text-center text-xs text-slate-500">
-                На этом уровне нет элементов.
-                <button
-                  type="button"
-                  onClick={() => onAddNode('Organization')}
-                  className="mt-2 inline-flex items-center gap-1 text-indigo-400 hover:text-indigo-300"
-                >
-                  <Plus className="h-3 w-3" /> Добавить Элемент
-                </button>
-              </li>
-            ) : (
-              blockTree.map((node) => (
+          <div className="px-3 pb-1 text-[10px] text-slate-500 truncate">
+            Весь сайт · <span className="font-mono text-sky-300/80">{baseHost || 'domain'}</span>
+          </div>
+
+          {!collapsedSections.global && (
+            <ul className="space-y-0.5 px-1.5 pb-1">
+              {globalTree.map((node) => (
                 <TreeRow
-                  key={node.key}
+                  key={`global-${node.key}`}
                   node={node}
+                  layer="global"
+                  isActiveLayer={activeTab === 'global'}
                   depth={0}
                   selectedKey={selectedKey}
                   collapsedKeys={collapsedKeys}
                   onToggleExpand={toggleExpand}
-                  onSelect={onSelectBlockPath}
-                  onDelete={onDeleteBlock}
+                  onSelect={onSelectLayerBlock}
+                  onDelete={onDeleteBlockInLayer}
                   onJumpToIdRef={onJumpToIdRef}
                 />
-              ))
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* TEMPLATES Section */}
+        <section className="py-1.5">
+          <div className="flex items-center justify-between gap-1 px-2.5 py-1">
+            <button
+              type="button"
+              onClick={() => toggleSection('template')}
+              className="flex min-w-0 items-center gap-1.5 text-left"
+            >
+              {collapsedSections.template ? (
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+              )}
+              <FileCode className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
+                Templates
+              </span>
+              <span className="rounded bg-slate-800 px-1 py-px text-[10px] text-slate-400">
+                {templateTree.length}
+              </span>
+            </button>
+
+            <div className="relative group">
+              <button
+                type="button"
+                className="inline-flex items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
+              >
+                <Plus className="h-3 w-3" /> Элемент
+              </button>
+              <div className="invisible absolute right-0 top-full z-20 mt-1 w-40 rounded-md border border-slate-700 bg-slate-900 p-1 shadow-xl group-hover:visible group-focus-within:visible">
+                {MVP_SCHEMA_TYPES.map((typeName) => (
+                  <button
+                    key={typeName}
+                    type="button"
+                    onClick={() => onAddNodeToLayer('template', typeName)}
+                    className="block w-full rounded px-2 py-1 text-left text-xs text-slate-200 hover:bg-indigo-600/25"
+                  >
+                    + {typeName}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="px-3 pb-1 text-[10px] text-slate-500 truncate">
+            Тип страниц ·{' '}
+            <span className="font-mono text-indigo-300/80">
+              {templateTypesSummary || 'не задан'}
+            </span>
+          </div>
+
+          {!collapsedSections.template && (
+            <ul className="space-y-0.5 px-1.5 pb-1">
+              {templateTree.map((node) => (
+                <TreeRow
+                  key={`template-${node.key}`}
+                  node={node}
+                  layer="template"
+                  isActiveLayer={activeTab === 'template'}
+                  depth={0}
+                  selectedKey={selectedKey}
+                  collapsedKeys={collapsedKeys}
+                  onToggleExpand={toggleExpand}
+                  onSelect={onSelectLayerBlock}
+                  onDelete={onDeleteBlockInLayer}
+                  onJumpToIdRef={onJumpToIdRef}
+                />
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {/* 3. BOTTOM SEPARATED BLOCK: URL OVERRIDES */}
+      <section className="flex max-h-[38%] shrink-0 flex-col border-t-2 border-amber-500/30 bg-amber-950/10">
+        <div className="flex items-center justify-between gap-1 px-2.5 pt-2 pb-1">
+          <button
+            type="button"
+            onClick={() => toggleSection('override')}
+            className="flex min-w-0 items-center gap-1.5 text-left"
+          >
+            {collapsedSections.override ? (
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
             )}
-          </ul>
+            <Sliders className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-300">
+              URL Overrides
+            </span>
+            <span className="rounded bg-slate-800 px-1 py-px text-[10px] text-slate-400">
+              {overrideTree.length}
+            </span>
+          </button>
+
+          <div className="relative group">
+            <button
+              type="button"
+              className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-200 ring-1 ring-amber-500/30 hover:bg-amber-500/25"
+            >
+              <Plus className="h-3 w-3" /> Override
+            </button>
+            <div className="invisible absolute bottom-full right-0 z-20 mb-1 max-h-64 w-52 overflow-y-auto rounded-md border border-slate-700 bg-slate-900 p-1 shadow-xl group-hover:visible group-focus-within:visible">
+              {(globalNodes.length > 0 || templateNodes.length > 0) && (
+                <div className="mb-1 border-b border-slate-800 pb-1">
+                  <div className="px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+                    Переопределить узел
+                  </div>
+                  {globalNodes.map((n) => (
+                    <button
+                      key={`ov-g-${n.id}`}
+                      type="button"
+                      onClick={() => onAddOverrideForTarget(n.id)}
+                      className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs text-slate-200 hover:bg-amber-500/15"
+                    >
+                      <span className="truncate">{extractTypeName(n)}</span>
+                      <span className="text-[9px] text-sky-300">Global</span>
+                    </button>
+                  ))}
+                  {templateNodes.map((n) => (
+                    <button
+                      key={`ov-t-${n.id}`}
+                      type="button"
+                      onClick={() => onAddOverrideForTarget(n.id)}
+                      className="flex w-full items-center justify-between rounded px-2 py-1 text-left text-xs text-slate-200 hover:bg-amber-500/15"
+                    >
+                      <span className="truncate">{extractTypeName(n)}</span>
+                      <span className="text-[9px] text-indigo-300">Template</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-slate-500">
+                Новый узел на URL
+              </div>
+              {MVP_SCHEMA_TYPES.map((typeName) => (
+                <button
+                  key={`ov-new-${typeName}`}
+                  type="button"
+                  onClick={() => onAddNodeToLayer('override', typeName)}
+                  className="block w-full rounded px-2 py-1 text-left text-xs text-slate-200 hover:bg-amber-500/15"
+                >
+                  + {typeName}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
-      )}
+
+        {/* Explicit Target URL Scope bar */}
+        <div className="mx-2 mb-1.5 flex items-center gap-1.5 rounded border border-amber-500/25 bg-slate-950/80 px-2 py-1">
+          <span className="shrink-0 font-mono text-[10px] font-semibold text-amber-400">URL</span>
+          <input
+            type="text"
+            value={pageUrl}
+            onChange={(e) => onChangePageUrl(e.target.value)}
+            title="Целевой URL, к которому применяются эти Overrides"
+            placeholder="/path/"
+            className="min-w-0 flex-1 bg-transparent font-mono text-[11px] text-amber-100 placeholder:text-slate-600 focus:outline-none"
+          />
+        </div>
+
+        {!collapsedSections.override && (
+          <div className="flex-1 min-h-0 overflow-y-auto px-1.5 pb-2">
+            {overrideTree.length === 0 ? (
+              <p className="px-2 py-2 text-[11px] text-slate-500">
+                Нет точечных правок для этого URL.
+              </p>
+            ) : (
+              <ul className="space-y-0.5">
+                {overrideTree.map((node) => (
+                  <TreeRow
+                    key={`override-${node.key}`}
+                    node={node}
+                    layer="override"
+                    isActiveLayer={activeTab === 'override'}
+                    depth={0}
+                    selectedKey={selectedKey}
+                    collapsedKeys={collapsedKeys}
+                    originBadge={originBadgeForOverride(node.path.nodeId)}
+                    onToggleExpand={toggleExpand}
+                    onSelect={onSelectLayerBlock}
+                    onDelete={onDeleteBlockInLayer}
+                    onJumpToIdRef={onJumpToIdRef}
+                  />
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </section>
     </aside>
   );
 }

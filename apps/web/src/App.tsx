@@ -77,13 +77,21 @@ export function App() {
   }
 
   const activeLayerKey = state.activeTab === 'variables' ? 'template' : state.activeTab;
-  const rootTreeNode = state.blockTree.find(
-    (n) => n.path.nodeId === state.selectedBlockPath?.nodeId,
-  );
-  const rootNode = state.activeDoc.nodes.find(
-    (n) => n.id === state.selectedBlockPath?.nodeId,
-  );
+  const activeTree =
+    activeLayerKey === 'global'
+      ? state.globalTree
+      : activeLayerKey === 'template'
+        ? state.templateTree
+        : state.overrideTree;
+  const rootTreeNode = activeTree.find((n) => n.path.nodeId === state.selectedBlockPath?.nodeId);
+  const rootNode = state.activeDoc.nodes.find((n) => n.id === state.selectedBlockPath?.nodeId);
   const rootLabel = rootTreeNode?.label ?? state.selectedBlockPath?.nodeId ?? 'Элемент';
+  const scopeSummary =
+    activeLayerKey === 'global'
+      ? `Весь сайт · ${state.baseHost}`
+      : activeLayerKey === 'override'
+        ? `URL · ${state.pageUrl}`
+        : 'Тип страниц (все привязанные URL)';
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
@@ -107,15 +115,21 @@ export function App() {
       <div className="flex flex-1 min-h-0">
         <LayerSidebar
           activeTab={state.activeTab}
-          globalCount={state.globalDoc.nodes.length}
-          templateCount={state.templateDoc.nodes.length}
-          overrideCount={state.overrideDoc.nodes.length}
-          blockTree={state.blockTree}
+          globalTree={state.globalTree}
+          templateTree={state.templateTree}
+          overrideTree={state.overrideTree}
+          globalNodes={state.globalDoc.nodes}
+          templateNodes={state.templateDoc.nodes}
+          baseHost={state.baseHost}
+          pageUrl={state.pageUrl}
+          variablesCount={state.availableVariables.length}
           selectedBlockPath={state.selectedBlockPath}
           onSwitchTab={actions.switchTab}
-          onSelectBlockPath={actions.selectBlockPath}
-          onAddNode={actions.addNode}
-          onDeleteBlock={actions.deleteBlock}
+          onSelectLayerBlock={actions.selectLayerBlock}
+          onAddNodeToLayer={actions.addNodeToLayer}
+          onAddOverrideForTarget={actions.addOverrideForTarget}
+          onDeleteBlockInLayer={actions.deleteBlockInLayer}
+          onChangePageUrl={actions.setPageUrl}
           onJumpToIdRef={actions.jumpToIdRef}
           onOpenGuide={() => setGuideOpen(true)}
         />
@@ -130,15 +144,20 @@ export function App() {
                 >
                   {activeLayerKey}
                 </span>
-                <span className="hidden truncate text-[11px] text-slate-400 xl:inline">
-                  {LAYER_META[activeLayerKey].shortHint}
+                <span
+                  title={scopeSummary}
+                  className={`truncate font-mono text-[11px] ${
+                    activeLayerKey === 'override' ? 'text-amber-300' : 'text-slate-400'
+                  }`}
+                >
+                  {scopeSummary}
                 </span>
               </div>
-              <div className="flex rounded-md border border-slate-800 bg-slate-900 p-0.5">
+              <div className="flex shrink-0 rounded-md border border-slate-800 bg-slate-900 p-0.5">
                 <button
                   type="button"
                   onClick={() => actions.setEditorMode('inspector')}
-                  className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium ${
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium ${
                     state.editorMode === 'inspector'
                       ? 'bg-indigo-600/25 text-indigo-200'
                       : 'text-slate-400 hover:text-slate-200'
@@ -150,7 +169,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => actions.setEditorMode('dsl')}
-                  className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium ${
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium ${
                     state.editorMode === 'dsl'
                       ? 'bg-indigo-600/25 text-indigo-200'
                       : 'text-slate-400 hover:text-slate-200'

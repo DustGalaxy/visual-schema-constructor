@@ -60,6 +60,10 @@ export interface SchemaWorkspaceState {
   selectedBlockPath: BlockPath | null;
   activeDoc: GraphDocument;
   blockTree: BlockTreeNode[];
+  globalTree: BlockTreeNode[];
+  templateTree: BlockTreeNode[];
+  overrideTree: BlockTreeNode[];
+  pageUrl: string;
   selectedBlockTarget: BlockTarget | null;
   allEntities: EntityRefOption[];
   availableVariables: string[];
@@ -214,6 +218,27 @@ export function useSchemaWorkspace() {
     [activeDoc, compileOutcome, parentDocs],
   );
 
+  const globalTree = useMemo(
+    () => buildLayerBlockTree(globalDoc, compileOutcome?.diagnostics ?? [], []),
+    [globalDoc, compileOutcome],
+  );
+
+  const templateTree = useMemo(
+    () => buildLayerBlockTree(templateDoc, compileOutcome?.diagnostics ?? [], [globalDoc]),
+    [templateDoc, compileOutcome, globalDoc],
+  );
+
+  const overrideTree = useMemo(
+    () =>
+      buildLayerBlockTree(overrideDoc, compileOutcome?.diagnostics ?? [], [globalDoc, templateDoc]),
+    [overrideDoc, compileOutcome, globalDoc, templateDoc],
+  );
+
+  const pageUrl =
+    typeof parsedVariables['page.url'] === 'string' && parsedVariables['page.url'].trim()
+      ? parsedVariables['page.url']
+      : '/';
+
   const effectivePath = useMemo(() => {
     if (selectedBlockPath && getBlockTarget(activeDoc, selectedBlockPath)) {
       return selectedBlockPath;
@@ -278,24 +303,79 @@ export function useSchemaWorkspace() {
     [globalDoc, templateDoc, overrideDoc],
   );
 
-  const addNode = useCallback(
-    (schemaType: string) => {
+  const setterForLayer = useCallback((layer: LayerKey) => {
+    switch (layer) {
+      case 'global':
+        return setGlobalDoc;
+      case 'template':
+        return setTemplateDoc;
+      case 'override':
+        return setOverrideDoc;
+    }
+  }, []);
+
+  const selectLayerBlock = useCallback((layer: LayerKey, path: BlockPath) => {
+    setActiveTab(layer);
+    setSelectedBlockPath(path);
+  }, []);
+
+  const addNodeToLayer = useCallback(
+    (layer: LayerKey, schemaType: string) => {
       const id = `node_${schemaType.toLowerCase()}_${Date.now().toString(36).slice(-4)}`;
+      const atIdPrefix = layer === 'global' ? '{{site.url}}/' : '{{page.url}}';
       const newNode: NodeIr = {
         id,
-        '@id': `{{page.url}}#${schemaType.toLowerCase()}`,
+        '@id': `${atIdPrefix}#${schemaType.toLowerCase()}`,
         '@type': schemaType,
         fields: {
-          name: '{{wp.post_title}}',
+          name: layer === 'global' ? '{{global.brand_name}}' : '{{wp.post_title}}',
         },
       };
-      setActiveDoc((prev) => ({
+      setterForLayer(layer)((prev) => ({
         ...prev,
         nodes: [...prev.nodes, newNode],
       }));
+      setActiveTab(layer);
       setSelectedBlockPath({ nodeId: id, segments: [] });
     },
-    [setActiveDoc],
+    [setterForLayer],
+  );
+
+  const addOverrideForTarget = useCallback(
+    (targetNodeId: string) => {
+      const existing = overrideDoc.nodes.find((n) => n.id === targetNodeId);
+      if (!existing) {
+        setOverrideDoc((prev) => ({
+          ...prev,
+          nodes: [...prev.nodes, { id: targetNodeId, fields: {} }],
+        }));
+      }
+      setActiveTab('override');
+      setSelectedBlockPath({ nodeId: targetNodeId, segments: [] });
+    },
+    [overrideDoc.nodes],
+  );
+
+  const deleteBlockInLayer = useCallback(
+    (layer: LayerKey, path: BlockPath) => {
+      setterForLayer(layer)((prev) => deleteBlockAtPath(prev, path));
+    },
+    [setterForLayer],
+  );
+
+  const setPageUrl = useCallback(
+    (nextUrl: string) => {
+      const nextVars = { ...parsedVariables, 'page.url': nextUrl };
+      setVariablesText(JSON.stringify(nextVars, null, 2));
+    },
+    [parsedVariables],
+  );
+
+  const addNode = useCallback(
+    (schemaType: string) => {
+      addNodeToLayer(activeLayerKey, schemaType);
+    },
+    [activeLayerKey, addNodeToLayer],
   );
 
   const updateFieldAtPath = useCallback(
@@ -494,6 +574,10 @@ export function useSchemaWorkspace() {
       selectedBlockPath: effectivePath,
       activeDoc,
       blockTree,
+      globalTree,
+      templateTree,
+      overrideTree,
+      pageUrl,
       selectedBlockTarget,
       allEntities,
       availableVariables,
@@ -507,7 +591,12 @@ export function useSchemaWorkspace() {
       switchTab,
       setEditorMode,
       selectBlockPath: setSelectedBlockPath,
+      selectLayerBlock,
       addNode,
+      addNodeToLayer,
+      addOverrideForTarget,
+      deleteBlockInLayer,
+      setPageUrl,
       updateFieldAtPath,
       deleteFieldAtPath,
       updateMetaAtPath,
