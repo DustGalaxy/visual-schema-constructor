@@ -4,17 +4,46 @@ import { HeaderBar } from './components/HeaderBar';
 import { ImportJsonLdDialog } from './components/ImportJsonLdDialog';
 import { JsonDslEditor } from './components/JsonDslEditor';
 import { LayerSidebar } from './components/LayerSidebar';
-import { OutputPanel } from './components/OutputPanel';
+import { OutputPanel, type PreviewTab } from './components/OutputPanel';
 import { PropertyInspector } from './components/PropertyInspector';
+import { ReleasesPanel } from './components/ReleasesPanel';
 import { VariablesPanel } from './components/VariablesPanel';
 import { BLUEPRINT_PRESETS } from './domain/presets';
+import { useApiSync } from './state/useApiSync';
 import { useSchemaWorkspace } from './state/useSchemaWorkspace';
 
 export function App() {
   const { state, actions } = useSchemaWorkspace();
+  const apiSync = useApiSync();
   const [importOpen, setImportOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [outputCollapsed, setOutputCollapsed] = useState(false);
+  const [outputTab, setOutputTab] = useState<PreviewTab>('jsonld');
+
+  const handlePublish = async () => {
+    let parsedVars: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(state.variablesText);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        parsedVars = parsed as Record<string, unknown>;
+      }
+    } catch {
+      parsedVars = {};
+    }
+
+    const currentPreset = BLUEPRINT_PRESETS.find((p) => p.id === state.presetId);
+    setOutputCollapsed(false);
+    setOutputTab('releases');
+    await apiSync.publishWorkspace({
+      presetName: currentPreset?.name ?? state.presetId,
+      baseHost: state.baseHost,
+      isPaginated: state.isPaginated,
+      globalDoc: state.globalDoc,
+      templateDoc: state.templateDoc,
+      overrideDoc: state.overrideDoc,
+      variables: parsedVars,
+    });
+  };
 
   const handleCopyScript = async () => {
     if (state.compileOutcome?.status !== 'emitted') return;
@@ -57,12 +86,16 @@ export function App() {
     <div className="flex h-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
       <HeaderBar
         ready={state.ready}
+        apiOnline={apiSync.apiOnline}
+        publishing={apiSync.busy}
+        activeLkgVersion={apiSync.activeLkgVersion}
         presets={BLUEPRINT_PRESETS}
         presetId={state.presetId}
         compileOutcome={state.compileOutcome}
         copied={copied}
         onSelectPreset={actions.selectPreset}
         onOpenImport={() => setImportOpen(true)}
+        onPublish={handlePublish}
         onCopyScript={handleCopyScript}
         onDownloadHtml={handleDownloadHtml}
       />
@@ -160,6 +193,28 @@ export function App() {
           compileOutcome={state.compileOutcome}
           compileError={state.compileError}
           collapsed={outputCollapsed}
+          activeTab={outputTab}
+          onChangeTab={setOutputTab}
+          activeLkgVersion={apiSync.activeLkgVersion}
+          releasesPanel={
+            <ReleasesPanel
+              apiOnline={apiSync.apiOnline}
+              busy={apiSync.busy}
+              error={apiSync.error}
+              project={apiSync.project}
+              credentials={apiSync.credentials}
+              snapshots={apiSync.snapshots}
+              activeLkgSnapshotId={apiSync.activeLkgSnapshotId}
+              lastPublish={apiSync.lastPublish}
+              diff={apiSync.diff}
+              defaultHost={state.baseHost}
+              onRefreshHealth={apiSync.refreshHealth}
+              onPublish={handlePublish}
+              onCreateProject={apiSync.createNewProject}
+              onLoadDiff={apiSync.loadDiff}
+              onRollback={apiSync.rollbackTo}
+            />
+          }
           onToggleCollapse={() => setOutputCollapsed((v) => !v)}
           onSelectDiagnostic={actions.jumpToDiagnostic}
           onQuickAddField={actions.quickAddFieldFromDiagnostic}

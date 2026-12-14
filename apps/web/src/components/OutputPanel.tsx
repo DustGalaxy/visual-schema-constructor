@@ -7,19 +7,23 @@ import {
   Plus,
   ShieldAlert,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { CompileOutcome, Diagnostic } from '../domain/types';
+
+export type PreviewTab = 'jsonld' | 'script' | 'releases';
 
 interface OutputPanelProps {
   compileOutcome: CompileOutcome | null;
   compileError: string | null;
   collapsed: boolean;
+  activeTab?: PreviewTab;
+  onChangeTab?: (tab: PreviewTab) => void;
+  releasesPanel?: ReactNode;
+  activeLkgVersion?: number | null;
   onToggleCollapse: () => void;
   onSelectDiagnostic: (diag: Diagnostic) => void;
   onQuickAddField: (diag: Diagnostic) => void;
 }
-
-type PreviewTab = 'jsonld' | 'script';
 
 function DiagnosticItem({
   diag,
@@ -84,11 +88,20 @@ export function OutputPanel({
   compileOutcome,
   compileError,
   collapsed,
+  activeTab,
+  onChangeTab,
+  releasesPanel,
+  activeLkgVersion,
   onToggleCollapse,
   onSelectDiagnostic,
   onQuickAddField,
 }: OutputPanelProps) {
-  const [previewTab, setPreviewTab] = useState<PreviewTab>('jsonld');
+  const [internalTab, setInternalTab] = useState<PreviewTab>('jsonld');
+  const previewTab = activeTab ?? internalTab;
+  const setPreviewTab = (tab: PreviewTab) => {
+    setInternalTab(tab);
+    onChangeTab?.(tab);
+  };
 
   if (collapsed) {
     const statusDot =
@@ -222,6 +235,22 @@ export function OutputPanel({
           >
             {'Escaped <script>'}
           </button>
+          <button
+            type="button"
+            onClick={() => setPreviewTab('releases')}
+            className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium ${
+              previewTab === 'releases'
+                ? 'bg-slate-800 text-slate-100'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Релизы & LKG
+            {activeLkgVersion !== null && activeLkgVersion !== undefined && (
+              <span className="rounded bg-emerald-500/20 px-1 py-px font-mono text-[9px] text-emerald-300">
+                v{activeLkgVersion}
+              </span>
+            )}
+          </button>
         </div>
 
         <button
@@ -236,21 +265,25 @@ export function OutputPanel({
       </div>
 
       <div className="flex-1 min-h-0">
-        <Editor
-          height="100%"
-          language={previewTab === 'jsonld' ? 'json' : 'html'}
-          theme="vs-dark"
-          value={previewTab === 'jsonld' ? compiledJsonText : scriptText}
-          options={{
-            readOnly: true,
-            minimap: { enabled: false },
-            fontSize: 12,
-            lineNumbers: 'on',
-            scrollBeyondLastLine: false,
-            automaticLayout: true,
-            wordWrap: 'on',
-          }}
-        />
+        {previewTab === 'releases' ? (
+          releasesPanel
+        ) : (
+          <Editor
+            height="100%"
+            language={previewTab === 'jsonld' ? 'json' : 'html'}
+            theme="vs-dark"
+            value={previewTab === 'jsonld' ? compiledJsonText : scriptText}
+            options={{
+              readOnly: true,
+              minimap: { enabled: false },
+              fontSize: 12,
+              lineNumbers: 'on',
+              scrollBeyondLastLine: false,
+              automaticLayout: true,
+              wordWrap: 'on',
+            }}
+          />
+        )}
       </div>
 
       <div className="max-h-56 overflow-y-auto border-t border-slate-800 p-3">

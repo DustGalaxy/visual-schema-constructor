@@ -1,26 +1,43 @@
-import { Check, Copy, Download, FileCode2, ShieldCheck, Upload } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Download,
+  FileCode2,
+  Rocket,
+  Server,
+  ShieldCheck,
+  Upload,
+} from 'lucide-react';
 import type { BlueprintPreset, CompileOutcome } from '../domain/types';
 
 interface HeaderBarProps {
   ready: boolean;
+  apiOnline: boolean | null;
+  publishing: boolean;
+  activeLkgVersion: number | null;
   presets: BlueprintPreset[];
   presetId: string;
   compileOutcome: CompileOutcome | null;
   copied: boolean;
   onSelectPreset: (id: string) => void;
   onOpenImport: () => void;
+  onPublish: () => void;
   onCopyScript: () => void;
   onDownloadHtml: () => void;
 }
 
 export function HeaderBar({
   ready,
+  apiOnline,
+  publishing,
+  activeLkgVersion,
   presets,
   presetId,
   compileOutcome,
   copied,
   onSelectPreset,
   onOpenImport,
+  onPublish,
   onCopyScript,
   onDownloadHtml,
 }: HeaderBarProps) {
@@ -47,6 +64,21 @@ export function HeaderBar({
               <ShieldCheck className="h-3 w-3" />
               {ready ? 'WASM Ready' : 'Loading WASM...'}
             </span>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                apiOnline
+                  ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
+                  : 'bg-slate-800 text-slate-400 ring-1 ring-slate-700'
+              }`}
+            >
+              <Server className="h-3 w-3" />
+              {apiOnline ? 'API Online' : 'API Offline'}
+            </span>
+            {activeLkgVersion !== null && (
+              <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-300 ring-1 ring-indigo-500/30">
+                LKG v{activeLkgVersion}
+              </span>
+            )}
           </div>
           <p className="text-[11px] text-slate-400">
             Control Plane · Global → Template → URL Override
@@ -77,6 +109,16 @@ export function HeaderBar({
         >
           <Upload className="h-3.5 w-3.5" />
           Import JSON-LD
+        </button>
+
+        <button
+          type="button"
+          disabled={!apiOnline || publishing}
+          onClick={onPublish}
+          className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Rocket className="h-3.5 w-3.5" />
+          {publishing ? 'Публикация...' : 'Опубликовать'}
         </button>
 
         <button
