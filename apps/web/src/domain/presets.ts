@@ -33,15 +33,18 @@ export const BLUEPRINT_PRESETS: BlueprintPreset[] = [
           '@id': '{{page.url}}#product',
           '@type': 'Product',
           fields: {
-            name: '{{wc.title | wp.post_title}}',
-            description: '{{wp.post_excerpt}}',
+            name: '{{wc.title | wp.post_title}} — {{global.brand_name}}',
+            description:
+              'Закажите {{wp.post_title}}: {{wp.post_excerpt}} Гарантия качества от {{global.brand_name}}.',
             image: '{{wp.featured_image}}',
-            sku: '{{wc.sku}}',
+            sku: 'SKU-{{wc.sku}}',
+            url: 'https://shop.example.com/products/seo-audit-pro/',
             brand: { '@id': '{{site.url}}/#organization' },
             offers: {
               '@type': 'Offer',
               price: '{{wc.sale_price | wc.price | "0"}}',
               priceCurrency: '{{wc.currency | global.currency | "USD"}}',
+              availability: 'https://schema.org/InStock',
               url: '{{page.url}}',
             },
           },

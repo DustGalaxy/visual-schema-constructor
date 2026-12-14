@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Link2,
   ListPlus,
+  Pencil,
   Plus,
   Repeat,
   Search,
@@ -34,6 +35,8 @@ import {
   type EntityRefOption,
   type PropertySuggestion,
 } from '../domain/vocabHelpers';
+
+import { TemplateTokenInput } from './TemplateTokenInput';
 
 export interface BlockMetaPatch {
   '@type'?: string;
@@ -292,36 +295,44 @@ function BlockContent({
     setOpenVarField(null);
   };
 
-  const badgeForField = (key: string) => {
+  const statusDotForField = (key: string) => {
     if (requiredSet.has(key)) {
       return (
-        <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-300">
-          Required
-        </span>
+        <span
+          title="Required — обязательное поле"
+          className="h-1.5 w-1.5 shrink-0 rounded-full bg-rose-400 ring-2 ring-rose-500/25"
+        />
       );
     }
     if (recommendedSet.has(key)) {
       return (
-        <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
-          Recommended
-        </span>
+        <span
+          title="Recommended — рекомендуемое поле"
+          className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400 ring-2 ring-amber-500/20"
+        />
       );
     }
-    return (
-      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-        Optional
-      </span>
-    );
+    return <span className="h-1.5 w-1.5 shrink-0" />;
   };
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-1.5">
       {/* Header + Add Field/Block Picker */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <div className="flex items-center gap-2.5">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Поля ({scalarEntries.length})
             {nestedEntries.length > 0 && ` · Вложения (${nestedEntries.length})`}
+          </span>
+          <span className="hidden items-center gap-2 text-[10px] text-slate-500 sm:inline-flex">
+            <span className="inline-flex items-center gap-1">
+              <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
+              Req
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+              Rec
+            </span>
           </span>
         </div>
 
@@ -346,7 +357,7 @@ function BlockContent({
                   }
                 }}
                 placeholder="Добавить поле / блок..."
-                className="w-48 rounded border border-slate-700 bg-slate-800 py-1 pl-6 pr-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                className="w-44 rounded border border-slate-700 bg-slate-800 py-0.5 pl-6 pr-2 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
               />
             </div>
             <button
@@ -358,7 +369,7 @@ function BlockContent({
                   setPickerOpen((v) => !v);
                 }
               }}
-              className="inline-flex items-center gap-1 rounded bg-indigo-600/20 px-2 py-1 text-xs font-medium text-indigo-200 ring-1 ring-indigo-500/40 hover:bg-indigo-600/30"
+              className="inline-flex items-center gap-1 rounded bg-indigo-600/20 px-1.5 py-0.5 text-[11px] font-medium text-indigo-200 ring-1 ring-indigo-500/40 hover:bg-indigo-600/30"
             >
               <Plus className="h-3 w-3" /> Добавить
             </button>
@@ -468,7 +479,7 @@ function BlockContent({
 
       {/* Missing required pills */}
       {typeRule && (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap gap-1">
           {typeRule.required
             .filter((r) => !allKeys.includes(r))
             .map((missingReq) => {
@@ -481,9 +492,9 @@ function BlockContent({
                     if (suggestion) handlePickProperty(suggestion);
                     else onUpdateFieldAtPath(path, missingReq, '');
                   }}
-                  className="inline-flex items-center gap-1 rounded bg-rose-500/10 px-2 py-0.5 text-[11px] text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-500/20"
+                  className="inline-flex items-center gap-1 rounded bg-rose-500/10 px-1.5 py-0.5 text-[10px] text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-500/20"
                 >
-                  <Plus className="h-3 w-3" /> Required: {missingReq}
+                  <Plus className="h-2.5 w-2.5" /> REQ: {missingReq}
                 </button>
               );
             })}
@@ -492,7 +503,7 @@ function BlockContent({
 
       {/* Scalar fields */}
       {scalarEntries.length > 0 && (
-        <div className="space-y-2">
+        <div className="divide-y divide-slate-800/60 rounded-md border border-slate-800/80 bg-slate-900/40">
           {scalarEntries.map(([key, val]) => {
             const mergeDir = isMergeDirective(val) ? val : null;
             const plainArr = Array.isArray(val) ? val : null;
@@ -510,21 +521,162 @@ function BlockContent({
                 : null;
 
             return (
-              <div
-                key={key}
-                className="rounded-md border border-slate-800 bg-slate-900/60 p-2.5 space-y-1.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-xs font-medium text-slate-200">{key}</span>
-                    {badgeForField(key)}
+              <div key={key} className="px-2 py-1 hover:bg-slate-800/25">
+                <div className="relative flex items-center gap-1.5">
+                  <div className="flex w-28 shrink-0 items-center gap-1.5 sm:w-32">
+                    {statusDotForField(key)}
+                    <span
+                      title={key}
+                      className="truncate font-mono text-[11px] font-medium text-slate-200"
+                    >
+                      {key}
+                    </span>
                   </div>
-                  <div className="flex items-center gap-1.5">
+
+                  <div className="relative min-w-0 flex-1">
+                    {unsetDir ? (
+                      <div className="flex items-center justify-between rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-200">
+                        <span>$unset</span>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateFieldAtPath(path, key, '')}
+                          className="text-[10px] underline hover:text-amber-100"
+                        >
+                          Вернуть
+                        </button>
+                      </div>
+                    ) : mergeDir ? (
+                      <div className="space-y-1 rounded border border-indigo-500/20 bg-slate-950/70 p-1.5">
+                        <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                          <span className="flex items-center gap-1 font-medium text-indigo-300">
+                            <ListPlus className="h-3 w-3" />
+                            $merge
+                          </span>
+                          <select
+                            value={mergeDir.$merge}
+                            onChange={(e) =>
+                              onUpdateFieldAtPath(path, key, {
+                                $merge: e.target.value,
+                                items: mergeDir.items,
+                              })
+                            }
+                            className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-100"
+                          >
+                            <option value="append">append</option>
+                            <option value="replace">replace</option>
+                            <option value="remove">remove</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          {mergeDir.items.map((item, idx) => (
+                            <div key={idx} className="flex items-center gap-1">
+                              <input
+                                type="text"
+                                value={stringifyScalar(item)}
+                                onChange={(e) => {
+                                  const nextItems = [...mergeDir.items];
+                                  nextItems[idx] = e.target.value;
+                                  onUpdateFieldAtPath(path, key, {
+                                    $merge: mergeDir.$merge,
+                                    items: nextItems,
+                                  });
+                                }}
+                                className="flex-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-xs text-slate-100"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateFieldAtPath(path, key, {
+                                    $merge: mergeDir.$merge,
+                                    items: mergeDir.items.filter((_, i) => i !== idx),
+                                  })
+                                }
+                                className="rounded p-0.5 text-slate-500 hover:text-rose-400"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateFieldAtPath(path, key, {
+                                $merge: mergeDir.$merge,
+                                items: [...mergeDir.items, ''],
+                              })
+                            }
+                            className="inline-flex items-center gap-1 text-[10px] text-indigo-300 hover:text-indigo-200"
+                          >
+                            <Plus className="h-2.5 w-2.5" /> Добавить
+                          </button>
+                        </div>
+                      </div>
+                    ) : plainArr ? (
+                      <div className="space-y-1 rounded border border-slate-800 bg-slate-950/70 p-1.5">
+                        {plainArr.map((item, idx) => (
+                          <div key={idx} className="flex items-center gap-1">
+                            <input
+                              type="text"
+                              value={stringifyScalar(item)}
+                              onChange={(e) => {
+                                const nextArr = [...plainArr];
+                                nextArr[idx] = e.target.value;
+                                onUpdateFieldAtPath(path, key, nextArr);
+                              }}
+                              className="flex-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-xs text-slate-100"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateFieldAtPath(
+                                  path,
+                                  key,
+                                  plainArr.filter((_, i) => i !== idx),
+                                )
+                              }
+                              className="rounded p-0.5 text-slate-500 hover:text-rose-400"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => onUpdateFieldAtPath(path, key, [...plainArr, ''])}
+                          className="inline-flex items-center gap-1 text-[10px] text-indigo-300 hover:text-indigo-200"
+                        >
+                          <Plus className="h-2.5 w-2.5" /> Добавить
+                        </button>
+                      </div>
+                    ) : (
+                      <TemplateTokenInput
+                        value={rawStr}
+                        onChange={(next) => onUpdateFieldAtPath(path, key, parseScalar(next))}
+                        placeholder="Значение или {{переменная}}"
+                      />
+                    )}
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    {!unsetDir && !mergeDir && !plainArr && (
+                      <button
+                        type="button"
+                        title="Вставить переменную"
+                        onClick={() => setOpenVarField((prev) => (prev === key ? null : key))}
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[10px] leading-tight transition ${
+                          openVarField === key
+                            ? 'border-indigo-500 bg-indigo-600/25 text-indigo-200'
+                            : 'border-slate-700 bg-slate-800 text-indigo-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        {'{{ }}'}
+                      </button>
+                    )}
                     {layerKey === 'override' && !unsetDir && (
                       <button
                         type="button"
                         onClick={() => onUpdateFieldAtPath(path, key, { $unset: true })}
-                        className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-amber-300 hover:bg-slate-700"
+                        className="rounded bg-slate-800 px-1 py-0.5 text-[9px] text-amber-300 hover:bg-slate-700"
                       >
                         $unset
                       </button>
@@ -535,211 +687,70 @@ function BlockContent({
                       title="Удалить поле"
                       className="rounded p-1 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-3 w-3" />
                     </button>
                   </div>
-                </div>
 
-                {unsetDir ? (
-                  <div className="flex items-center justify-between rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-200">
-                    <span>Поле удалено переопределением ($unset)</span>
-                    <button
-                      type="button"
-                      onClick={() => onUpdateFieldAtPath(path, key, '')}
-                      className="text-[11px] underline hover:text-amber-100"
-                    >
-                      Вернуть значение
-                    </button>
-                  </div>
-                ) : mergeDir ? (
-                  <div className="space-y-2 rounded border border-indigo-500/20 bg-slate-950/70 p-2.5">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="flex items-center gap-1 font-medium text-indigo-300">
-                        <ListPlus className="h-3.5 w-3.5" />
-                        Слияние списка ($merge)
-                      </span>
-                      <select
-                        value={mergeDir.$merge}
-                        onChange={(e) =>
-                          onUpdateFieldAtPath(path, key, {
-                            $merge: e.target.value,
-                            items: mergeDir.items,
-                          })
-                        }
-                        className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-xs text-slate-100"
-                      >
-                        <option value="append">append (добавить к родителю)</option>
-                        <option value="replace">replace (заменить)</option>
-                        <option value="remove">remove (убрать из родителя)</option>
-                      </select>
-                    </div>
-                    <div className="space-y-1.5">
-                      {mergeDir.items.map((item, idx) => (
-                        <div key={idx} className="flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            value={stringifyScalar(item)}
-                            onChange={(e) => {
-                              const nextItems = [...mergeDir.items];
-                              nextItems[idx] = e.target.value;
-                              onUpdateFieldAtPath(path, key, {
-                                $merge: mergeDir.$merge,
-                                items: nextItems,
-                              });
-                            }}
-                            className="flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-slate-100"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdateFieldAtPath(path, key, {
-                                $merge: mergeDir.$merge,
-                                items: mergeDir.items.filter((_, i) => i !== idx),
-                              })
-                            }
-                            className="rounded p-1 text-slate-500 hover:text-rose-400"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        </div>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateFieldAtPath(path, key, {
-                            $merge: mergeDir.$merge,
-                            items: [...mergeDir.items, ''],
-                          })
-                        }
-                        className="inline-flex items-center gap-1 text-[11px] text-indigo-300 hover:text-indigo-200"
-                      >
-                        <Plus className="h-3 w-3" /> Добавить элемент списка
-                      </button>
-                    </div>
-                  </div>
-                ) : plainArr ? (
-                  <div className="space-y-1.5 rounded border border-slate-800 bg-slate-950/70 p-2">
-                    {plainArr.map((item, idx) => (
-                      <div key={idx} className="flex items-center gap-1.5">
-                        <input
-                          type="text"
-                          value={stringifyScalar(item)}
-                          onChange={(e) => {
-                            const nextArr = [...plainArr];
-                            nextArr[idx] = e.target.value;
-                            onUpdateFieldAtPath(path, key, nextArr);
-                          }}
-                          className="flex-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-slate-100"
-                        />
+                  {openVarField === key && !unsetDir && !mergeDir && !plainArr && (
+                    <div className="absolute right-0 top-full z-30 mt-1 w-64 rounded-lg border border-slate-700 bg-slate-900 p-1.5 shadow-2xl">
+                      <div className="mb-1 flex items-center justify-between px-2 py-0.5 text-[10px] text-slate-400">
+                        <span>Переменные</span>
                         <button
                           type="button"
-                          onClick={() =>
-                            onUpdateFieldAtPath(
-                              path,
-                              key,
-                              plainArr.filter((_, i) => i !== idx),
-                            )
-                          }
-                          className="rounded p-1 text-slate-500 hover:text-rose-400"
+                          onClick={() => setOpenVarField(null)}
+                          className="text-slate-500 hover:text-slate-200"
                         >
-                          <Trash2 className="h-3 w-3" />
+                          ✕
                         </button>
                       </div>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => onUpdateFieldAtPath(path, key, [...plainArr, ''])}
-                      className="inline-flex items-center gap-1 text-[11px] text-indigo-300 hover:text-indigo-200"
-                    >
-                      <Plus className="h-3 w-3" /> Добавить элемент
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <div className="relative flex items-center gap-1.5">
-                      <input
-                        type="text"
-                        value={rawStr}
-                        onChange={(e) =>
-                          onUpdateFieldAtPath(path, key, parseScalar(e.target.value))
-                        }
-                        className="flex-1 rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        title="Вставить переменную"
-                        onClick={() => setOpenVarField((prev) => (prev === key ? null : key))}
-                        className={`rounded border px-2 py-1.5 font-mono text-[11px] transition ${
-                          openVarField === key
-                            ? 'border-indigo-500 bg-indigo-600/25 text-indigo-200'
-                            : 'border-slate-700 bg-slate-800 text-indigo-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        {'{{ }}'}
-                      </button>
-
-                      {openVarField === key && (
-                        <div className="absolute right-0 top-full z-30 mt-1 w-64 rounded-lg border border-slate-700 bg-slate-900 p-1.5 shadow-2xl">
-                          <div className="mb-1 flex items-center justify-between px-2 py-0.5 text-[10px] text-slate-400">
-                            <span>Переменные</span>
-                            <button
-                              type="button"
-                              onClick={() => setOpenVarField(null)}
-                              className="text-slate-500 hover:text-slate-200"
-                            >
-                              ✕
-                            </button>
-                          </div>
-                          <div className="max-h-56 overflow-y-auto space-y-2">
-                            {loopVars.length > 0 && (
-                              <div>
-                                <div className="px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                                  Переменные цикла ({repeatSource})
-                                </div>
-                                <ul className="space-y-0.5">
-                                  {loopVars.map((v) => (
-                                    <li key={v}>
-                                      <button
-                                        type="button"
-                                        onClick={() => insertVarIntoField(key, v)}
-                                        className="w-full rounded px-2 py-1 text-left font-mono text-[11px] text-amber-200 hover:bg-slate-800"
-                                      >
-                                        {`{{${v}}}`}
-                                      </button>
-                                    </li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-                            <div>
-                              <div className="px-2 py-0.5 text-[10px] font-semibold text-slate-400">
-                                Переменные проекта
-                              </div>
-                              <ul className="space-y-0.5">
-                                {availableVariables.map((v) => (
-                                  <li key={v}>
-                                    <button
-                                      type="button"
-                                      onClick={() => insertVarIntoField(key, v)}
-                                      className="w-full rounded px-2 py-1 text-left font-mono text-[11px] text-indigo-300 hover:bg-slate-800"
-                                    >
-                                      {`{{${v}}}`}
-                                    </button>
-                                  </li>
-                                ))}
-                              </ul>
+                      <div className="max-h-56 overflow-y-auto space-y-2">
+                        {loopVars.length > 0 && (
+                          <div>
+                            <div className="px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                              Переменные цикла ({repeatSource})
                             </div>
+                            <ul className="space-y-0.5">
+                              {loopVars.map((v) => (
+                                <li key={v}>
+                                  <button
+                                    type="button"
+                                    onClick={() => insertVarIntoField(key, v)}
+                                    className="w-full rounded px-2 py-1 text-left font-mono text-[11px] text-amber-200 hover:bg-slate-800"
+                                  >
+                                    {`{{${v}}}`}
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
                           </div>
+                        )}
+                        <div>
+                          <div className="px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+                            Переменные проекта
+                          </div>
+                          <ul className="space-y-0.5">
+                            {availableVariables.map((v) => (
+                              <li key={v}>
+                                <button
+                                  type="button"
+                                  onClick={() => insertVarIntoField(key, v)}
+                                  className="w-full rounded px-2 py-1 text-left font-mono text-[11px] text-indigo-300 hover:bg-slate-800"
+                                >
+                                  {`{{${v}}}`}
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
                         </div>
-                      )}
-                    </div>
-
-                    {compiledPreview !== null && compiledPreview !== rawStr && (
-                      <div className="truncate pl-0.5 font-mono text-[11px] text-emerald-400/90">
-                        → {compiledPreview}
                       </div>
-                    )}
-                  </>
+                    </div>
+                  )}
+                </div>
+
+                {compiledPreview !== null && compiledPreview !== rawStr && (
+                  <div className="mt-0.5 truncate pl-[118px] pr-10 font-mono text-[10px] leading-tight text-emerald-400/85 sm:pl-[134px]">
+                    → {compiledPreview}
+                  </div>
                 )}
               </div>
             );
@@ -749,7 +760,7 @@ function BlockContent({
 
       {/* Nested child blocks rendered inline ("поля в полях") */}
       {nestedEntries.length > 0 && (
-        <div className="space-y-2.5">
+        <div className="space-y-1.5">
           {nestedEntries.map(([fieldKey, val]) => {
             const childPath: BlockPath = {
               nodeId: path.nodeId,
@@ -886,6 +897,7 @@ function NestedBlockCard({
   onDeleteBlock,
   onJumpToIdRef,
 }: NestedBlockCardProps) {
+  const [manualIdMode, setManualIdMode] = useState(false);
   const key = pathKey(path);
   const isCollapsed = collapsedPaths.has(key);
   const isSelected = selectedKey === key;
@@ -930,73 +942,40 @@ function NestedBlockCard({
       ? 'border-amber-500/30 bg-amber-500/5'
       : 'border-emerald-500/25 bg-slate-900/70';
 
-  return (
-    <div
-      data-block-key={key}
-      className={`rounded-lg border transition ${borderTheme} ${
-        isSelected ? 'ring-1 ring-indigo-500/70' : ''
-      }`}
-    >
-      {/* Card Header */}
+  if (isIdRef) {
+    return (
       <div
-        onClick={() => onToggleCollapse(key)}
-        className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 select-none"
+        data-block-key={key}
+        className={`rounded-md border border-sky-500/25 bg-sky-500/5 px-2 py-1 transition ${
+          isSelected ? 'ring-1 ring-indigo-500/70' : ''
+        }`}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          {isCollapsed ? (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-          ) : (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-          )}
-          {isIdRef ? (
-            <Link2 className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-          ) : isRepeat ? (
-            <Repeat className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-          ) : (
-            <Braces className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-          )}
-          <span className="font-mono text-xs font-semibold text-slate-100">{fieldKey}</span>
-          {childSchemaType && (
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
-              {isRepeat ? `$repeat → ${childSchemaType}` : childSchemaType}
-            </span>
-          )}
-          {isCollapsed && (
-            <span className="truncate text-[11px] text-slate-400">{summaryText}</span>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-          {isIdRef && linkedEntity && (
-            <button
-              type="button"
-              onClick={() => onJumpToIdRef(value['@id'])}
-              title={`Открыть ${linkedEntity.schemaType} (${linkedEntity.layer})`}
-              className="inline-flex items-center gap-0.5 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-300 hover:bg-sky-500/25"
+        <div className="flex items-center gap-1.5">
+          <div className="flex w-28 shrink-0 items-center gap-1.5 sm:w-32">
+            <span
+              title="Ссылка @id на существующий Элемент графа (без дублирования полей)"
+              className="shrink-0"
             >
-              {linkedEntity.schemaType}
-              <ArrowUpRight className="h-3 w-3" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => onDeleteBlock(path)}
-            title="Удалить вложенный блок"
-            className="rounded p-1 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
+              <Link2 className="h-3 w-3 text-sky-400" />
+            </span>
+            <span
+              title={fieldKey}
+              className="truncate font-mono text-[11px] font-semibold text-slate-100"
+            >
+              {fieldKey}
+            </span>
+          </div>
 
-      {/* Card Body */}
-      {!isCollapsed && (
-        <div className="border-t border-slate-800/70 px-3 py-3 space-y-3">
-          {isIdRef ? (
-            <div className="space-y-2.5">
-              <p className="text-[11px] text-slate-400">
-                Ссылается на существующий Элемент графа по его <code className="text-sky-300">@id</code> (без дублирования полей).
-              </p>
+          <div className="min-w-0 flex-1">
+            {manualIdMode ? (
+              <input
+                type="text"
+                value={value['@id']}
+                onChange={(e) => onUpdateMetaAtPath(path, { targetId: e.target.value })}
+                placeholder="{{site.url}}/#entity"
+                className="w-full rounded border border-sky-500/50 bg-slate-950/90 px-2 py-0.5 font-mono text-xs text-slate-100 focus:border-sky-400 focus:outline-none"
+              />
+            ) : (
               <select
                 value={linkedEntity?.atId ?? ''}
                 onChange={(e) => {
@@ -1004,7 +983,7 @@ function NestedBlockCard({
                     onUpdateMetaAtPath(path, { targetId: e.target.value });
                   }
                 }}
-                className="w-full rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                className="w-full rounded border border-slate-700/80 bg-slate-950/90 px-2 py-0.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
               >
                 <option value="">— Выберите Элемент графа —</option>
                 {allEntities.map((ent) => (
@@ -1013,23 +992,100 @@ function NestedBlockCard({
                   </option>
                 ))}
               </select>
-              <details className="text-[11px]">
-                <summary className="cursor-pointer text-slate-500 hover:text-slate-300">
-                  Указать @id вручную
-                </summary>
-                <input
-                  type="text"
-                  value={value['@id']}
-                  onChange={(e) => onUpdateMetaAtPath(path, { targetId: e.target.value })}
-                  className="mt-1.5 w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-slate-100"
-                />
-              </details>
-            </div>
-          ) : isRepeat ? (
-            <div className="space-y-3">
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => setManualIdMode((v) => !v)}
+              title="Указать @id вручную"
+              className={`rounded p-1 transition ${
+                manualIdMode
+                  ? 'bg-sky-500/20 text-sky-300'
+                  : 'text-slate-500 hover:bg-slate-800 hover:text-slate-200'
+              }`}
+            >
+              <Pencil className="h-3 w-3" />
+            </button>
+            {linkedEntity && (
+              <button
+                type="button"
+                onClick={() => onJumpToIdRef(value['@id'])}
+                title={`Перейти к ${linkedEntity.schemaType} (${linkedEntity.layer})`}
+                className="inline-flex items-center gap-0.5 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-300 hover:bg-sky-500/25"
+              >
+                <ArrowUpRight className="h-3 w-3" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onDeleteBlock(path)}
+              title="Удалить ссылку"
+              className="rounded p-1 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-block-key={key}
+      className={`rounded-md border transition ${borderTheme} ${
+        isSelected ? 'ring-1 ring-indigo-500/70' : ''
+      }`}
+    >
+      {/* Card Header */}
+      <div
+        onClick={() => onToggleCollapse(key)}
+        className="flex cursor-pointer items-center justify-between gap-2 px-2 py-1 select-none"
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          {isCollapsed ? (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+          )}
+          {isRepeat ? (
+            <Repeat className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          ) : (
+            <Braces className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+          )}
+          <span className="font-mono text-xs font-semibold text-slate-100">{fieldKey}</span>
+          {childSchemaType && (
+            <span className="rounded bg-slate-800 px-1 py-px text-[9px] text-slate-300">
+              {isRepeat ? `$repeat → ${childSchemaType}` : childSchemaType}
+            </span>
+          )}
+          {isCollapsed && (
+            <span className="truncate text-[11px] text-slate-400">{summaryText}</span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            onClick={() => onDeleteBlock(path)}
+            title="Удалить вложенный блок"
+            className="rounded p-1 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
+          >
+            <Trash2 className="h-3 w-3" />
+          </button>
+        </div>
+      </div>
+
+      {/* Card Body */}
+      {!isCollapsed && (
+        <div className="border-t border-slate-800/70 px-2 py-1.5 space-y-1.5">
+          {isRepeat ? (
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
                 <label className="block text-xs">
-                  <span className="mb-1 block text-[11px] text-slate-400">
+                  <span className="mb-0.5 block text-[10px] text-slate-400">
                     Источник массива {repeatArrayInfo ? `(${repeatArrayInfo.count} эл.)` : ''}
                   </span>
                   {arrayVariables.length > 0 ? (
@@ -1042,7 +1098,7 @@ function NestedBlockCard({
                           onUpdateMetaAtPath(path, { source: e.target.value });
                         }
                       }}
-                      className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-100"
+                      className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-slate-100"
                     >
                       {arrayVariables.map((a) => (
                         <option key={a.key} value={a.key}>
@@ -1058,23 +1114,23 @@ function NestedBlockCard({
                       type="text"
                       value={repeatSrc}
                       onChange={(e) => onUpdateMetaAtPath(path, { source: e.target.value })}
-                      className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-100"
+                      className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-slate-100"
                     />
                   )}
                 </label>
 
                 <label className="block text-xs">
-                  <span className="mb-1 block text-[11px] text-slate-400">Шаблон @type</span>
+                  <span className="mb-0.5 block text-[10px] text-slate-400">Шаблон @type</span>
                   <input
                     type="text"
                     value={childSchemaType ?? ''}
                     onChange={(e) => onUpdateMetaAtPath(path, { '@type': e.target.value })}
-                    className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 font-mono text-xs text-slate-100"
+                    className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-slate-100"
                   />
                 </label>
 
                 <label className="block text-xs">
-                  <span className="mb-1 block text-[11px] text-slate-400">Битый элемент</span>
+                  <span className="mb-0.5 block text-[10px] text-slate-400">Битый элемент</span>
                   <select
                     value={repeatOnInvalid}
                     onChange={(e) =>
@@ -1082,7 +1138,7 @@ function NestedBlockCard({
                         onInvalid: e.target.value as 'skip_warn' | 'fail',
                       })
                     }
-                    className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
+                    className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[11px] text-slate-100"
                   >
                     <option value="skip_warn">skip_warn (пропустить)</option>
                     <option value="fail">fail (блокировать)</option>
@@ -1237,9 +1293,9 @@ export function PropertyInspector({
   };
 
   return (
-    <div ref={containerRef} className="flex h-full flex-col overflow-y-auto p-4 space-y-4">
+    <div ref={containerRef} className="flex h-full flex-col overflow-y-auto p-2.5 space-y-2">
       {/* Root Element Header */}
-      <section className="rounded-lg border border-slate-800 bg-slate-900/60 px-3.5 py-2.5 space-y-2.5">
+      <section className="rounded-lg border border-slate-800 bg-slate-900/60 px-2.5 py-1.5 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] uppercase text-indigo-300">
@@ -1263,16 +1319,16 @@ export function PropertyInspector({
               <button
                 type="button"
                 onClick={toggleCollapseAll}
-                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-700"
+                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-700"
               >
                 {allCollapsed ? (
                   <>
-                    <ChevronsUpDown className="h-3.5 w-3.5" />
+                    <ChevronsUpDown className="h-3 w-3" />
                     Развернуть все
                   </>
                 ) : (
                   <>
-                    <ChevronsDownUp className="h-3.5 w-3.5" />
+                    <ChevronsDownUp className="h-3 w-3" />
                     Свернуть все
                   </>
                 )}
@@ -1282,9 +1338,9 @@ export function PropertyInspector({
             <button
               type="button"
               onClick={() => setShowAdvancedMeta((v) => !v)}
-              className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-200"
             >
-              <Settings2 className="h-3.5 w-3.5" />
+              <Settings2 className="h-3 w-3" />
               Настройки
               {showAdvancedMeta ? (
                 <ChevronDown className="h-3 w-3" />
@@ -1296,7 +1352,7 @@ export function PropertyInspector({
         </div>
 
         {showAdvancedMeta && (
-          <div className="border-t border-slate-800 pt-2.5 space-y-2.5">
+          <div className="border-t border-slate-800 pt-2 space-y-2">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label className="block text-xs">
                 <span className="mb-1 block text-slate-400">@type</span>
