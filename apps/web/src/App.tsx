@@ -3,11 +3,13 @@ import { useState } from 'react';
 import { HeaderBar } from './components/HeaderBar';
 import { ImportJsonLdDialog } from './components/ImportJsonLdDialog';
 import { JsonDslEditor } from './components/JsonDslEditor';
+import { LayerGuideModal } from './components/LayerGuideModal';
 import { LayerSidebar } from './components/LayerSidebar';
 import { OutputPanel, type PreviewTab } from './components/OutputPanel';
 import { PropertyInspector } from './components/PropertyInspector';
 import { ReleasesPanel } from './components/ReleasesPanel';
 import { VariablesPanel } from './components/VariablesPanel';
+import { LAYER_META } from './domain/layerMeta';
 import { BLUEPRINT_PRESETS } from './domain/presets';
 import { useApiSync } from './state/useApiSync';
 import { useSchemaWorkspace } from './state/useSchemaWorkspace';
@@ -16,6 +18,7 @@ export function App() {
   const { state, actions } = useSchemaWorkspace();
   const apiSync = useApiSync();
   const [importOpen, setImportOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [outputCollapsed, setOutputCollapsed] = useState(false);
   const [outputTab, setOutputTab] = useState<PreviewTab>('jsonld');
@@ -95,6 +98,7 @@ export function App() {
         copied={copied}
         onSelectPreset={actions.selectPreset}
         onOpenImport={() => setImportOpen(true)}
+        onOpenGuide={() => setGuideOpen(true)}
         onPublish={handlePublish}
         onCopyScript={handleCopyScript}
         onDownloadHtml={handleDownloadHtml}
@@ -113,14 +117,23 @@ export function App() {
           onAddNode={actions.addNode}
           onDeleteBlock={actions.deleteBlock}
           onJumpToIdRef={actions.jumpToIdRef}
+          onOpenGuide={() => setGuideOpen(true)}
         />
 
         <main className="flex flex-1 min-w-0 flex-col bg-slate-950">
           {state.activeTab !== 'variables' && (
-            <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900/40 px-4 py-1.5">
-              <span className="text-xs font-medium text-slate-300">
-                Поля · Слой <span className="uppercase text-indigo-300">{activeLayerKey}</span>
-              </span>
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/40 px-4 py-1.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 text-xs font-medium text-slate-300">Поля · Слой</span>
+                <span
+                  className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${LAYER_META[activeLayerKey].badgeClass}`}
+                >
+                  {activeLayerKey}
+                </span>
+                <span className="hidden truncate text-[11px] text-slate-400 xl:inline">
+                  {LAYER_META[activeLayerKey].shortHint}
+                </span>
+              </div>
               <div className="flex rounded-md border border-slate-800 bg-slate-900 p-0.5">
                 <button
                   type="button"
@@ -225,6 +238,13 @@ export function App() {
         open={importOpen}
         onClose={() => setImportOpen(false)}
         onImport={actions.importNodesIntoActiveLayer}
+      />
+
+      <LayerGuideModal
+        open={guideOpen}
+        activeTab={state.activeTab}
+        onClose={() => setGuideOpen(false)}
+        onSelectTab={actions.switchTab}
       />
     </div>
   );

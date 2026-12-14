@@ -5,15 +5,19 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Layers,
+  FileCode,
+  Globe,
+  HelpCircle,
   Link2,
   Plus,
   Repeat,
+  Sliders,
   Trash2,
   Variable,
 } from 'lucide-react';
 import { useState } from 'react';
 import { pathKey, type BlockPath, type BlockTreeNode } from '../domain/blockTree';
+import { LAYER_META } from '../domain/layerMeta';
 import { MVP_SCHEMA_TYPES, type EditorTab } from '../domain/types';
 
 interface LayerSidebarProps {
@@ -28,6 +32,7 @@ interface LayerSidebarProps {
   onAddNode: (schemaType: string) => void;
   onDeleteBlock: (path: BlockPath) => void;
   onJumpToIdRef: (idRef: string) => void;
+  onOpenGuide: () => void;
 }
 
 function NodeIcon({ kind }: { kind: BlockTreeNode['kind'] }) {
@@ -210,15 +215,31 @@ export function LayerSidebar({
   onAddNode,
   onDeleteBlock,
   onJumpToIdRef,
+  onOpenGuide,
 }: LayerSidebarProps) {
   const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(() => new Set());
 
-  const tabs: Array<{ id: EditorTab; label: string; badge?: number }> = [
-    { id: 'global', label: 'Global', badge: globalCount },
-    { id: 'template', label: 'Template', badge: templateCount },
-    { id: 'override', label: 'Override', badge: overrideCount },
-    { id: 'variables', label: 'Variables' },
+  const tabs: Array<{ id: EditorTab; badge?: number }> = [
+    { id: 'global', badge: globalCount },
+    { id: 'template', badge: templateCount },
+    { id: 'override', badge: overrideCount },
+    { id: 'variables' },
   ];
+
+  const tabIcon = (id: EditorTab) => {
+    switch (id) {
+      case 'global':
+        return <Globe className="h-3.5 w-3.5 shrink-0" />;
+      case 'template':
+        return <FileCode className="h-3.5 w-3.5 shrink-0" />;
+      case 'override':
+        return <Sliders className="h-3.5 w-3.5 shrink-0" />;
+      case 'variables':
+        return <Variable className="h-3.5 w-3.5 shrink-0" />;
+    }
+  };
+
+  const activeMeta = LAYER_META[activeTab];
 
   const selectedKey = selectedBlockPath ? pathKey(selectedBlockPath) : null;
 
@@ -236,33 +257,73 @@ export function LayerSidebar({
       <div className="grid grid-cols-2 gap-1 border-b border-slate-800 p-2">
         {tabs.map((tab) => {
           const active = activeTab === tab.id;
+          const meta = LAYER_META[tab.id];
           return (
             <button
               key={tab.id}
               type="button"
+              title={meta.shortHint}
               onClick={() => onSwitchTab(tab.id)}
-              className={`flex items-center justify-between rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+              className={`flex items-start justify-between rounded-md px-2 py-1.5 text-left transition ${
                 active
-                  ? 'bg-indigo-600/20 text-indigo-300 ring-1 ring-indigo-500/40'
+                  ? meta.activeTabClass
                   : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
               }`}
             >
-              <span className="flex items-center gap-1.5">
-                {tab.id === 'variables' ? (
-                  <Variable className="h-3.5 w-3.5" />
-                ) : (
-                  <Layers className="h-3.5 w-3.5" />
-                )}
-                {tab.label}
-              </span>
+              <div className="flex min-w-0 items-start gap-1.5">
+                <span className="mt-0.5">{tabIcon(tab.id)}</span>
+                <div className="min-w-0">
+                  <div className="text-xs font-medium leading-tight">{meta.title}</div>
+                  <div className="truncate text-[10px] opacity-75 leading-tight">
+                    {meta.subtitle}
+                  </div>
+                </div>
+              </div>
               {tab.badge !== undefined && (
-                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                <span className="ml-1 shrink-0 rounded bg-slate-800/90 px-1.5 py-0.5 text-[10px] text-slate-300">
                   {tab.badge}
                 </span>
               )}
             </button>
           );
         })}
+      </div>
+
+      {/* Inheritance breadcrumb + inline layer hint */}
+      <div className="border-b border-slate-800 bg-slate-950/50 px-2.5 py-1.5 space-y-1">
+        <div className="flex items-center justify-between gap-1">
+          <div className="flex items-center gap-1 text-[10px]">
+            {(['global', 'template', 'override'] as const).map((layer, idx) => {
+              const m = LAYER_META[layer];
+              const isCurr = activeTab === layer;
+              return (
+                <span key={layer} className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onSwitchTab(layer)}
+                    className={`rounded px-1 py-px font-medium transition ${
+                      isCurr
+                        ? m.badgeClass
+                        : 'text-slate-500 hover:bg-slate-800 hover:text-slate-300'
+                    }`}
+                  >
+                    {m.title}
+                  </button>
+                  {idx < 2 && <span className="text-slate-600">→</span>}
+                </span>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={onOpenGuide}
+            title="Как работают слои?"
+            className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-indigo-300"
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+          </button>
+        </div>
+        <p className="text-[10px] leading-snug text-slate-400">{activeMeta.shortHint}</p>
       </div>
 
       {activeTab === 'variables' ? (

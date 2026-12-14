@@ -3,6 +3,7 @@ import {
   Copy,
   Download,
   FileCode2,
+  HelpCircle,
   Rocket,
   Server,
   ShieldCheck,
@@ -21,6 +22,7 @@ interface HeaderBarProps {
   copied: boolean;
   onSelectPreset: (id: string) => void;
   onOpenImport: () => void;
+  onOpenGuide: () => void;
   onPublish: () => void;
   onCopyScript: () => void;
   onDownloadHtml: () => void;
@@ -37,6 +39,7 @@ export function HeaderBar({
   copied,
   onSelectPreset,
   onOpenImport,
+  onOpenGuide,
   onPublish,
   onCopyScript,
   onDownloadHtml,
@@ -109,6 +112,16 @@ export function HeaderBar({
         >
           <Upload className="h-3.5 w-3.5" />
           Import JSON-LD
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenGuide}
+          title="Схема слоёв и быстрый тур"
+          className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-indigo-500/50 hover:bg-slate-700"
+        >
+          <HelpCircle className="h-3.5 w-3.5 text-indigo-400" />
+          Справка
         </button>
 
         <button
