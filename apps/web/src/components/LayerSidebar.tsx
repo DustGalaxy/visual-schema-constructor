@@ -153,6 +153,14 @@ function TreeRow({
                 </span>
               )}
             </div>
+            {node.kind === 'root' && node.atId && (
+              <div
+                title={node.atId}
+                className="truncate font-mono text-[10px] leading-tight text-slate-400/80"
+              >
+                {node.atId}
+              </div>
+            )}
           </div>
         </button>
 

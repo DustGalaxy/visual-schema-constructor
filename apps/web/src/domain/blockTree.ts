@@ -18,6 +18,7 @@ export interface BlockTreeNode {
   label: string;
   fieldKey?: string;
   schemaType?: string;
+  atId?: string;
   kind: BlockKind;
   targetIdRef?: string;
   disabled?: boolean;
@@ -273,6 +274,14 @@ function findParentType(
   return undefined;
 }
 
+function findParentAtId(node: NodeIr, parentDocs: GraphDocument[]): string | undefined {
+  for (let i = parentDocs.length - 1; i >= 0; i -= 1) {
+    const found = parentDocs[i].nodes.find((p) => p.id === node.id);
+    if (found?.['@id']) return found['@id'];
+  }
+  return undefined;
+}
+
 export function buildLayerBlockTree(
   doc: GraphDocument,
   diagnostics: Diagnostic[],
@@ -287,6 +296,7 @@ export function buildLayerBlockTree(
         ? `Override → ${inheritedType}`
         : 'Override / Fragment';
     const schemaType = ownType ?? inheritedType;
+    const atId = node['@id'] ?? findParentAtId(node, parentDocs);
     const { errorCount, warningCount } = countNodeDiagnostics(node, diagnostics);
     const rootPath: BlockPath = { nodeId: node.id, segments: [] };
 
@@ -295,6 +305,7 @@ export function buildLayerBlockTree(
       path: rootPath,
       label,
       schemaType,
+      atId,
       kind: 'root',
       disabled: node.disabled,
       errorCount,
