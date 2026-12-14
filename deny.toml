@@ -15,6 +15,7 @@ allow = [
     "ISC",
     "MPL-2.0",
     "Unicode-3.0",
+    "Zlib",
 ]
 
 [bans]
@@ -22,11 +23,7 @@ multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
 deny = [
-    { name = "sqlx", wrappers = ["api-server"] },
-    { name = "tokio", wrappers = ["api-server", "drift-monitor"] },
-    { name = "axum", wrappers = ["api-server"] },
-    { name = "reqwest", wrappers = ["drift-monitor", "api-server"] },
-    { name = "openssl", wrappers = ["api-server", "drift-monitor"] },
+    { name = "openssl" },
 ]
 
 [sources]

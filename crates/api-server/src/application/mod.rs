@@ -1,13 +1,39 @@
-use schema_core::{
-    compile_and_validate, AllowedHost, CompileOutcome, CoreError, RawLayers, RuleSet, SchemaVocab,
-    SourceId,
-};
-use thiserror::Error;
+use std::future::Future;
+use std::pin::Pin;
 
-use crate::domain::{ProjectId, SnapshotRecord};
+use schema_core::{
+    compile_and_validate, AllowedHost, CompileOutcome, CoreError, Diagnostic, GateStatus,
+    GraphDocument, LocaleCode, RawLayers, RuleSet, SchemaVocab,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+use crate::domain::{
+    ConnectorType, DiffKind, DiffLine, EntityId, Project, ProjectGlobal, ProjectId,
+    ProjectWithCredentials, SnapshotDiff, SnapshotId, SnapshotRecord, TemplateId, TemplateRecord,
+    UrlEntity, UrlOverride,
+};
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 #[derive(Debug, Error)]
-pub enum PublishError {
+pub enum AppError {
+    #[error("not found: {0}")]
+    NotFound(String),
+
+    #[error("validation error: {0}")]
+    Validation(String),
+
+    #[error("forbidden: {0}")]
+    Forbidden(String),
+
+    #[error("conflict: {0}")]
+    Conflict(String),
+
     #[error("core error: {0}")]
     Core(#[from] CoreError),
 
@@ -15,48 +41,647 @@ pub enum PublishError {
     Storage(String),
 }
 
-pub trait SnapshotRepository {
-    fn save_snapshot(&mut self, record: SnapshotRecord) -> Result<(), PublishError>;
-    fn get_lkg(&self, project_id: &ProjectId, source_id: &SourceId) -> Option<&SnapshotRecord>;
+pub trait WorkspaceStore: Send + Sync {
+    fn create_project(&self, project: Project) -> BoxFuture<'_, Result<Project, AppError>>;
+    fn list_projects(&self) -> BoxFuture<'_, Result<Vec<Project>, AppError>>;
+    fn get_project(&self, id: ProjectId) -> BoxFuture<'_, Result<Option<Project>, AppError>>;
+
+    fn upsert_global(
+        &self,
+        global: ProjectGlobal,
+    ) -> BoxFuture<'_, Result<ProjectGlobal, AppError>>;
+    fn get_global(
+        &self,
+        project_id: ProjectId,
+        locale: &str,
+    ) -> BoxFuture<'_, Result<Option<ProjectGlobal>, AppError>>;
+
+    fn create_template(
+        &self,
+        tpl: TemplateRecord,
+    ) -> BoxFuture<'_, Result<TemplateRecord, AppError>>;
+    fn list_templates(
+        &self,
+        project_id: ProjectId,
+    ) -> BoxFuture<'_, Result<Vec<TemplateRecord>, AppError>>;
+
+    fn upsert_entity(&self, entity: UrlEntity) -> BoxFuture<'_, Result<UrlEntity, AppError>>;
+    fn list_entities(
+        &self,
+        project_id: ProjectId,
+    ) -> BoxFuture<'_, Result<Vec<UrlEntity>, AppError>>;
+    fn get_entity(&self, id: EntityId) -> BoxFuture<'_, Result<Option<UrlEntity>, AppError>>;
+
+    fn upsert_override(&self, ov: UrlOverride) -> BoxFuture<'_, Result<UrlOverride, AppError>>;
+    fn get_override(
+        &self,
+        entity_id: EntityId,
+    ) -> BoxFuture<'_, Result<Option<UrlOverride>, AppError>>;
+
+    fn next_snapshot_version(&self, entity_id: EntityId) -> BoxFuture<'_, Result<i32, AppError>>;
+    fn save_snapshot(
+        &self,
+        snapshot: SnapshotRecord,
+        promote_lkg: bool,
+    ) -> BoxFuture<'_, Result<SnapshotRecord, AppError>>;
+    fn list_snapshots(
+        &self,
+        entity_id: EntityId,
+    ) -> BoxFuture<'_, Result<Vec<SnapshotRecord>, AppError>>;
+    fn get_snapshot_by_id(
+        &self,
+        snapshot_id: SnapshotId,
+    ) -> BoxFuture<'_, Result<Option<SnapshotRecord>, AppError>>;
+    fn get_snapshot_by_version(
+        &self,
+        entity_id: EntityId,
+        version: i32,
+    ) -> BoxFuture<'_, Result<Option<SnapshotRecord>, AppError>>;
+    fn get_lkg_snapshot(
+        &self,
+        entity_id: EntityId,
+    ) -> BoxFuture<'_, Result<Option<SnapshotRecord>, AppError>>;
+    fn set_lkg_pointer(
+        &self,
+        entity_id: EntityId,
+        snapshot_id: SnapshotId,
+    ) -> BoxFuture<'_, Result<(), AppError>>;
 }
 
-pub struct PublishCommand {
-    pub project_id: ProjectId,
-    pub allowed_host: AllowedHost,
-    pub source_id: SourceId,
-    pub version: u32,
-    pub layers: RawLayers,
+#[derive(Debug, Deserialize)]
+pub struct CreateProjectInput {
+    pub name: String,
+    pub allowed_host: String,
+    pub locales: Option<Vec<String>>,
+    pub default_locale: Option<String>,
+    pub connector_type: Option<ConnectorType>,
 }
 
-pub enum PublishResult {
-    Published(SnapshotRecord),
-    RejectedKeepLkg {
-        diagnostics: Vec<schema_core::Diagnostic>,
+#[derive(Debug, Deserialize)]
+pub struct UpsertGlobalInput {
+    pub graph_ir: GraphDocument,
+    #[serde(default)]
+    pub variables: Map<String, Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateTemplateInput {
+    pub name: String,
+    #[serde(default = "default_match_rules")]
+    pub match_rules: Value,
+    pub priority: Option<i32>,
+    pub graph_ir: GraphDocument,
+}
+
+fn default_match_rules() -> Value {
+    Value::Object(Map::new())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpsertEntityInput {
+    pub source_id: String,
+    pub canonical_url: String,
+    pub entity_type: String,
+    pub locale: Option<String>,
+    #[serde(default)]
+    pub is_paginated: bool,
+    #[serde(default)]
+    pub variables_mirror: Map<String, Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpsertOverrideInput {
+    pub override_ir: GraphDocument,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum PublishResponse {
+    Published {
+        snapshot: SnapshotRecord,
+    },
+    BlockedKeepLkg {
+        active_lkg_version: Option<i32>,
+        compiled_jsonld: Value,
+        diagnostics: Vec<Diagnostic>,
     },
 }
 
-pub fn publish_entity<R: SnapshotRepository>(
-    repo: &mut R,
-    cmd: PublishCommand,
-    vocab: &SchemaVocab,
-    rules: &RuleSet,
-) -> Result<PublishResult, PublishError> {
-    match compile_and_validate(cmd.layers, vocab, rules)? {
-        CompileOutcome::Emitted(snapshot) => {
-            let record = SnapshotRecord {
-                project_id: cmd.project_id,
-                allowed_host: cmd.allowed_host,
-                source_id: cmd.source_id,
-                version: cmd.version,
-                script: snapshot.script,
-                sha256: snapshot.sha256,
-                gate_status: snapshot.gate_status,
-            };
-            repo.save_snapshot(record.clone())?;
-            Ok(PublishResult::Published(record))
+#[derive(Debug, Serialize)]
+pub struct SnapshotListResponse {
+    pub active_lkg_snapshot_id: Option<SnapshotId>,
+    pub snapshots: Vec<SnapshotRecord>,
+}
+
+pub struct AppService<S: WorkspaceStore> {
+    store: S,
+    vocab: SchemaVocab,
+    rules: RuleSet,
+}
+
+impl<S: WorkspaceStore> AppService<S> {
+    pub fn new(store: S) -> Result<Self, AppError> {
+        let vocab = SchemaVocab::minimal_builtin();
+        let rules = RuleSet::mvp_default()?;
+        Ok(Self {
+            store,
+            vocab,
+            rules,
+        })
+    }
+
+    pub async fn create_project(
+        &self,
+        input: CreateProjectInput,
+    ) -> Result<ProjectWithCredentials, AppError> {
+        let name = input.name.trim().to_string();
+        if name.is_empty() {
+            return Err(AppError::Validation(
+                "project name cannot be empty".to_string(),
+            ));
         }
-        CompileOutcome::Blocked { diagnostics, .. } => {
-            Ok(PublishResult::RejectedKeepLkg { diagnostics })
+
+        let allowed_host = AllowedHost::try_new(input.allowed_host)
+            .map_err(|e| AppError::Validation(format!("invalid allowed_host: {e}")))?;
+
+        let default_locale_raw = input.default_locale.unwrap_or_else(|| "en".to_string());
+        let default_locale = LocaleCode::try_new(default_locale_raw)
+            .map_err(|e| AppError::Validation(format!("invalid default_locale: {e}")))?;
+
+        let locales = match input.locales {
+            Some(list) if !list.is_empty() => list
+                .into_iter()
+                .map(|l| {
+                    LocaleCode::try_new(l)
+                        .map_err(|e| AppError::Validation(format!("invalid locale: {e}")))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+            _ => vec![default_locale.clone()],
+        };
+
+        let api_key = format!("sk_ops_{}", Uuid::new_v4().simple());
+        let hmac_secret = format!(
+            "whsec_{}{}",
+            Uuid::new_v4().simple(),
+            Uuid::new_v4().simple()
+        );
+
+        let mut hasher = Sha256::new();
+        hasher.update(api_key.as_bytes());
+        let api_key_hash = hex::encode(hasher.finalize());
+
+        let project = Project {
+            id: ProjectId(Uuid::new_v4()),
+            name,
+            allowed_host,
+            locales,
+            default_locale,
+            api_key_hash,
+            hmac_secret: hmac_secret.clone(),
+            connector_type: input.connector_type.unwrap_or(ConnectorType::Manual),
+            created_at: OffsetDateTime::now_utc(),
+        };
+
+        let saved = self.store.create_project(project).await?;
+        Ok(ProjectWithCredentials {
+            project: saved,
+            api_key,
+            hmac_secret,
+        })
+    }
+
+    pub async fn list_projects(&self) -> Result<Vec<Project>, AppError> {
+        self.store.list_projects().await
+    }
+
+    pub async fn upsert_global(
+        &self,
+        project_id: ProjectId,
+        locale: &str,
+        input: UpsertGlobalInput,
+    ) -> Result<ProjectGlobal, AppError> {
+        let _ = self
+            .store
+            .get_project(project_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("project {}", project_id.0)))?;
+
+        let locale_code = LocaleCode::try_new(locale)
+            .map_err(|e| AppError::Validation(format!("invalid locale: {e}")))?;
+
+        let existing = self
+            .store
+            .get_global(project_id, locale_code.as_ref())
+            .await?;
+
+        let global = ProjectGlobal {
+            project_id,
+            locale: locale_code,
+            graph_ir: input.graph_ir,
+            variables: input.variables,
+            version: existing.map_or(1, |g| g.version + 1),
+            updated_at: OffsetDateTime::now_utc(),
+        };
+
+        self.store.upsert_global(global).await
+    }
+
+    pub async fn get_global(
+        &self,
+        project_id: ProjectId,
+        locale: &str,
+    ) -> Result<ProjectGlobal, AppError> {
+        self.store
+            .get_global(project_id, locale)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("global for locale '{locale}'")))
+    }
+
+    pub async fn create_template(
+        &self,
+        project_id: ProjectId,
+        input: CreateTemplateInput,
+    ) -> Result<TemplateRecord, AppError> {
+        let _ = self
+            .store
+            .get_project(project_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("project {}", project_id.0)))?;
+
+        let tpl = TemplateRecord {
+            id: TemplateId(Uuid::new_v4()),
+            project_id,
+            name: input.name.trim().to_string(),
+            match_rules: input.match_rules,
+            priority: input.priority.unwrap_or(100),
+            graph_ir: input.graph_ir,
+            version: 1,
+            updated_at: OffsetDateTime::now_utc(),
+        };
+
+        self.store.create_template(tpl).await
+    }
+
+    pub async fn list_templates(
+        &self,
+        project_id: ProjectId,
+    ) -> Result<Vec<TemplateRecord>, AppError> {
+        self.store.list_templates(project_id).await
+    }
+
+    pub async fn upsert_entity(
+        &self,
+        project_id: ProjectId,
+        input: UpsertEntityInput,
+    ) -> Result<UrlEntity, AppError> {
+        let project = self
+            .store
+            .get_project(project_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("project {}", project_id.0)))?;
+
+        let locale = match input.locale {
+            Some(l) => LocaleCode::try_new(l)
+                .map_err(|e| AppError::Validation(format!("invalid locale: {e}")))?,
+            None => project.default_locale,
+        };
+
+        let existing = self
+            .store
+            .list_entities(project_id)
+            .await?
+            .into_iter()
+            .find(|e| e.source_id == input.source_id);
+
+        let entity = UrlEntity {
+            id: existing.map_or_else(|| EntityId(Uuid::new_v4()), |e| e.id),
+            project_id,
+            source_id: input.source_id,
+            canonical_url: input.canonical_url,
+            entity_type: input.entity_type,
+            locale,
+            is_paginated: input.is_paginated,
+            variables_mirror: input.variables_mirror,
+            updated_at: OffsetDateTime::now_utc(),
+        };
+
+        self.store.upsert_entity(entity).await
+    }
+
+    pub async fn list_entities(&self, project_id: ProjectId) -> Result<Vec<UrlEntity>, AppError> {
+        self.store.list_entities(project_id).await
+    }
+
+    pub async fn upsert_override(
+        &self,
+        project_id: ProjectId,
+        entity_id: EntityId,
+        input: UpsertOverrideInput,
+    ) -> Result<UrlOverride, AppError> {
+        let entity = self
+            .store
+            .get_entity(entity_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("entity {}", entity_id.0)))?;
+        if entity.project_id != project_id {
+            return Err(AppError::Forbidden(
+                "entity does not belong to project".to_string(),
+            ));
+        }
+
+        let existing = self.store.get_override(entity_id).await?;
+        let ov = UrlOverride {
+            entity_id,
+            override_ir: input.override_ir,
+            version: existing.map_or(1, |o| o.version + 1),
+            updated_at: OffsetDateTime::now_utc(),
+        };
+
+        self.store.upsert_override(ov).await
+    }
+
+    pub async fn publish_entity(
+        &self,
+        project_id: ProjectId,
+        entity_id: EntityId,
+    ) -> Result<PublishResponse, AppError> {
+        let project = self
+            .store
+            .get_project(project_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("project {}", project_id.0)))?;
+
+        let entity = self
+            .store
+            .get_entity(entity_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("entity {}", entity_id.0)))?;
+
+        if entity.project_id != project_id {
+            return Err(AppError::Forbidden(
+                "entity does not belong to project".to_string(),
+            ));
+        }
+
+        let global = self
+            .store
+            .get_global(project_id, entity.locale.as_ref())
+            .await?;
+
+        let mut templates = self.store.list_templates(project_id).await?;
+        templates.sort_by_key(|a| std::cmp::Reverse(a.priority));
+
+        let matched_template = templates
+            .iter()
+            .find(|t| {
+                t.match_rules
+                    .get("entity_type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|et| et == entity.entity_type)
+            })
+            .or_else(|| templates.first())
+            .cloned();
+
+        let override_rec = self.store.get_override(entity_id).await?;
+        let active_lkg = self.store.get_lkg_snapshot(entity_id).await?;
+        let previous_price = active_lkg
+            .as_ref()
+            .and_then(|s| extract_first_price(&s.compiled_jsonld));
+
+        let mut merged_vars = global
+            .as_ref()
+            .map(|g| g.variables.clone())
+            .unwrap_or_default();
+        for (k, v) in entity.variables_mirror {
+            merged_vars.insert(k, v);
+        }
+
+        let layers = RawLayers {
+            global: global.map(|g| g.graph_ir),
+            template: matched_template.map(|t| t.graph_ir),
+            override_doc: override_rec.map(|o| o.override_ir),
+            variables: merged_vars,
+            base_host: Some(project.allowed_host),
+            is_paginated: entity.is_paginated,
+            previous_price,
+        };
+
+        match compile_and_validate(layers, &self.vocab, &self.rules)? {
+            CompileOutcome::Emitted(emitted) => {
+                let version = self.store.next_snapshot_version(entity_id).await?;
+                let gate_report = serde_json::to_value(&emitted.diagnostics)
+                    .map_err(|e| AppError::Storage(e.to_string()))?;
+
+                let record = SnapshotRecord {
+                    id: SnapshotId(Uuid::new_v4()),
+                    project_id,
+                    entity_id,
+                    version,
+                    compiled_jsonld: emitted.compiled_jsonld,
+                    rendered_script: emitted.script.into_inner(),
+                    sha256: emitted.sha256,
+                    gate_status: emitted.gate_status,
+                    gate_report,
+                    created_at: OffsetDateTime::now_utc(),
+                };
+
+                let saved = self.store.save_snapshot(record, true).await?;
+                Ok(PublishResponse::Published { snapshot: saved })
+            }
+            CompileOutcome::Blocked {
+                compiled_jsonld,
+                diagnostics,
+            } => Ok(PublishResponse::BlockedKeepLkg {
+                active_lkg_version: active_lkg.map(|s| s.version),
+                compiled_jsonld,
+                diagnostics,
+            }),
         }
     }
+
+    pub async fn list_snapshots(
+        &self,
+        project_id: ProjectId,
+        entity_id: EntityId,
+    ) -> Result<SnapshotListResponse, AppError> {
+        let entity = self
+            .store
+            .get_entity(entity_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("entity {}", entity_id.0)))?;
+        if entity.project_id != project_id {
+            return Err(AppError::Forbidden(
+                "entity does not belong to project".to_string(),
+            ));
+        }
+
+        let active_lkg = self.store.get_lkg_snapshot(entity_id).await?;
+        let snapshots = self.store.list_snapshots(entity_id).await?;
+        Ok(SnapshotListResponse {
+            active_lkg_snapshot_id: active_lkg.map(|s| s.id),
+            snapshots,
+        })
+    }
+
+    pub async fn diff_snapshots(
+        &self,
+        project_id: ProjectId,
+        entity_id: EntityId,
+        from_version: i32,
+        to_version: i32,
+    ) -> Result<SnapshotDiff, AppError> {
+        let entity = self
+            .store
+            .get_entity(entity_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("entity {}", entity_id.0)))?;
+        if entity.project_id != project_id {
+            return Err(AppError::Forbidden(
+                "entity does not belong to project".to_string(),
+            ));
+        }
+
+        let from_snap = self
+            .store
+            .get_snapshot_by_version(entity_id, from_version)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("snapshot v{from_version}")))?;
+        let to_snap = self
+            .store
+            .get_snapshot_by_version(entity_id, to_version)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("snapshot v{to_version}")))?;
+
+        let from_str = serde_json::to_string_pretty(&from_snap.compiled_jsonld)
+            .map_err(|e| AppError::Storage(e.to_string()))?;
+        let to_str = serde_json::to_string_pretty(&to_snap.compiled_jsonld)
+            .map_err(|e| AppError::Storage(e.to_string()))?;
+
+        let lines = compute_line_diff(&from_str, &to_str);
+        Ok(SnapshotDiff {
+            from_version,
+            to_version,
+            lines,
+        })
+    }
+
+    pub async fn rollback_entity(
+        &self,
+        project_id: ProjectId,
+        entity_id: EntityId,
+        snapshot_id: SnapshotId,
+    ) -> Result<SnapshotRecord, AppError> {
+        let entity = self
+            .store
+            .get_entity(entity_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("entity {}", entity_id.0)))?;
+        if entity.project_id != project_id {
+            return Err(AppError::Forbidden(
+                "entity does not belong to project".to_string(),
+            ));
+        }
+
+        let snap = self
+            .store
+            .get_snapshot_by_id(snapshot_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("snapshot {}", snapshot_id.0)))?;
+        if snap.entity_id != entity_id {
+            return Err(AppError::Forbidden(
+                "snapshot does not belong to entity".to_string(),
+            ));
+        }
+        if snap.gate_status == GateStatus::Error {
+            return Err(AppError::Conflict(
+                "cannot roll back to a snapshot with gate_status = error".to_string(),
+            ));
+        }
+
+        self.store.set_lkg_pointer(entity_id, snapshot_id).await?;
+        Ok(snap)
+    }
+}
+
+fn extract_first_price(val: &Value) -> Option<f64> {
+    match val {
+        Value::Object(obj) => {
+            if let Some(p) = obj.get("price").and_then(Value::as_f64) {
+                return Some(p);
+            }
+            for child in obj.values() {
+                if let Some(p) = extract_first_price(child) {
+                    return Some(p);
+                }
+            }
+            None
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                if let Some(p) = extract_first_price(item) {
+                    return Some(p);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn compute_line_diff(a: &str, b: &str) -> Vec<DiffLine> {
+    let a_lines: Vec<&str> = a.lines().collect();
+    let b_lines: Vec<&str> = b.lines().collect();
+    let n = a_lines.len();
+    let m = b_lines.len();
+
+    let mut dp = vec![vec![0usize; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            dp[i][j] = if a_lines[i] == b_lines[j] {
+                dp[i + 1][j + 1] + 1
+            } else {
+                dp[i + 1][j].max(dp[i][j + 1])
+            };
+        }
+    }
+
+    let mut out = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        if a_lines[i] == b_lines[j] {
+            out.push(DiffLine {
+                kind: DiffKind::Same,
+                text: a_lines[i].to_string(),
+            });
+            i += 1;
+            j += 1;
+        } else if dp[i + 1][j] >= dp[i][j + 1] {
+            out.push(DiffLine {
+                kind: DiffKind::Removed,
+                text: a_lines[i].to_string(),
+            });
+            i += 1;
+        } else {
+            out.push(DiffLine {
+                kind: DiffKind::Added,
+                text: b_lines[j].to_string(),
+            });
+            j += 1;
+        }
+    }
+    while i < n {
+        out.push(DiffLine {
+            kind: DiffKind::Removed,
+            text: a_lines[i].to_string(),
+        });
+        i += 1;
+    }
+    while j < m {
+        out.push(DiffLine {
+            kind: DiffKind::Added,
+            text: b_lines[j].to_string(),
+        });
+        j += 1;
+    }
+    out
 }

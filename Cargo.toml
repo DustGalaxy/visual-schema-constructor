@@ -27,6 +27,15 @@ nutype = { version = "0.6", features = ["serde"] }
 wasm-bindgen = "0.2"
 bolero = "0.13"
 arch-lint = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+axum = "0.8"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "postgres", "json", "uuid", "time", "migrate", "macros"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+time = { version = "0.3", features = ["serde", "formatting", "parsing"] }
+hmac = "0.12"
+subtle = "2"
 
 [workspace.lints.clippy]
 unwrap_used = "deny"

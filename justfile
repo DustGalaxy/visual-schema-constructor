@@ -7,6 +7,7 @@ check:
     cargo check -p schema-core --target wasm32-unknown-unknown
     cargo check -p schema-wasm --target wasm32-unknown-unknown
     cargo deny check
+    cargo deny --config deny-wasm.toml --manifest-path crates/schema-wasm/Cargo.toml check
 
 mutants:
     cargo mutants -p schema-core
