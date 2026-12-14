@@ -166,6 +166,7 @@ export function App() {
           onSelectTemplate={actions.selectTemplate}
           onSelectTemplateBlock={actions.selectTemplateBlock}
           onAddTemplate={actions.addTemplate}
+          onUpdateTemplateMeta={actions.updateTemplateMeta}
           onDeleteTemplate={actions.deleteTemplate}
           onAddNodeToLayer={actions.addNodeToLayer}
           onAddNodeToTemplate={actions.addNodeToTemplate}

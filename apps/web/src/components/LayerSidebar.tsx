@@ -2,6 +2,7 @@ import {
   ArrowUpRight,
   Box,
   Braces,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -9,11 +10,13 @@ import {
   Globe,
   HelpCircle,
   Link2,
+  Pencil,
   Plus,
   Repeat,
   Sliders,
   Trash2,
   Variable,
+  X,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { pathKey, type BlockPath, type BlockTreeNode } from '../domain/blockTree';
@@ -42,6 +45,7 @@ interface LayerSidebarProps {
   onSelectTemplate: (templateId: string) => void;
   onSelectTemplateBlock: (templateId: string, path: BlockPath) => void;
   onAddTemplate: (name: string, matchRule: string, initialSchemaType: string) => void;
+  onUpdateTemplateMeta: (templateId: string, patch: { name?: string; matchRule?: string }) => void;
   onDeleteTemplate: (templateId: string) => void;
   onAddNodeToLayer: (layer: LayerKey, schemaType: string) => void;
   onAddNodeToTemplate: (templateId: string, schemaType: string) => void;
@@ -268,6 +272,7 @@ export function LayerSidebar({
   onSelectTemplate,
   onSelectTemplateBlock,
   onAddTemplate,
+  onUpdateTemplateMeta,
   onDeleteTemplate,
   onAddNodeToLayer,
   onAddNodeToTemplate,
@@ -289,6 +294,10 @@ export function LayerSidebar({
   const [newTplName, setNewTplName] = useState('');
   const [newTplRule, setNewTplRule] = useState('post_type = ');
   const [newTplType, setNewTplType] = useState<string>('BlogPosting');
+
+  const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
+  const [editTplName, setEditTplName] = useState('');
+  const [editTplRule, setEditTplRule] = useState('');
 
   const selectedKey = selectedBlockPath ? pathKey(selectedBlockPath) : null;
   const globalNodeIds = new Set(globalNodes.map((n) => n.id));
@@ -314,6 +323,21 @@ export function LayerSidebar({
     setNewTplName('');
     setNewTplRule('post_type = ');
     setNewTplOpen(false);
+  };
+
+  const startEditingTemplate = (tpl: TemplateEntry) => {
+    setEditingTemplateId(tpl.id);
+    setEditTplName(tpl.name);
+    setEditTplRule(tpl.matchRule);
+  };
+
+  const saveEditingTemplate = (tplId: string) => {
+    if (!editTplName.trim()) return;
+    onUpdateTemplateMeta(tplId, {
+      name: editTplName.trim(),
+      matchRule: editTplRule.trim() || 'post_type = page',
+    });
+    setEditingTemplateId(null);
   };
 
   const originBadgeForOverride = (nodeId: string) => {
@@ -558,62 +582,117 @@ export function LayerSidebar({
                         : 'pl-1.5 opacity-85 hover:opacity-100'
                     }`}
                   >
-                    <div className="group flex items-center justify-between gap-1 px-1 pb-0.5">
-                      <button
-                        type="button"
-                        onClick={() => onSelectTemplate(template.id)}
-                        className="flex min-w-0 flex-1 flex-col text-left"
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span className="truncate text-[11px] font-semibold text-slate-200">
-                            {template.name}
-                          </span>
-                          {isTplActive && (
-                            <span className="rounded bg-indigo-500/20 px-1 py-px text-[9px] text-indigo-300">
-                              активен
+                    {editingTemplateId === template.id ? (
+                      <div className="mb-1.5 space-y-1 rounded border border-indigo-500/40 bg-slate-950/90 p-1.5 text-[11px]">
+                        <input
+                          type="text"
+                          autoFocus
+                          value={editTplName}
+                          onChange={(e) => setEditTplName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') saveEditingTemplate(template.id);
+                            if (e.key === 'Escape') setEditingTemplateId(null);
+                          }}
+                          placeholder="Название шаблона"
+                          className="w-full rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                        />
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={editTplRule}
+                            onChange={(e) => setEditTplRule(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') saveEditingTemplate(template.id);
+                              if (e.key === 'Escape') setEditingTemplateId(null);
+                            }}
+                            placeholder="post_type = ... или /url/*"
+                            className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-indigo-200 focus:border-indigo-500 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            title="Сохранить"
+                            onClick={() => saveEditingTemplate(template.id)}
+                            className="rounded bg-indigo-600 p-1 text-white hover:bg-indigo-500"
+                          >
+                            <Check className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Отмена"
+                            onClick={() => setEditingTemplateId(null)}
+                            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="group flex items-center justify-between gap-1 px-1 pb-0.5">
+                        <button
+                          type="button"
+                          onClick={() => onSelectTemplate(template.id)}
+                          className="flex min-w-0 flex-1 flex-col text-left"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-[11px] font-semibold text-slate-200">
+                              {template.name}
                             </span>
+                            {isTplActive && (
+                              <span className="rounded bg-indigo-500/20 px-1 py-px text-[9px] text-indigo-300">
+                                активен
+                              </span>
+                            )}
+                          </div>
+                          <span className="truncate font-mono text-[9px] text-indigo-300/75">
+                            {template.matchRule}
+                          </span>
+                        </button>
+
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          <button
+                            type="button"
+                            title="Изменить название и привязку шаблона"
+                            onClick={() => startEditingTemplate(template)}
+                            className="rounded p-0.5 text-slate-500 opacity-0 transition hover:bg-slate-800 hover:text-indigo-300 group-hover:opacity-100"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+
+                          <div className="relative group/add">
+                            <button
+                              type="button"
+                              title={`Добавить элемент в «${template.name}»`}
+                              className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-indigo-300"
+                            >
+                              <Plus className="h-3 w-3" />
+                            </button>
+                            <div className="invisible absolute right-0 top-full z-20 mt-0.5 w-40 rounded-md border border-slate-700 bg-slate-900 p-1 shadow-xl group-hover/add:visible group-focus-within/add:visible">
+                              {MVP_SCHEMA_TYPES.map((typeName) => (
+                                <button
+                                  key={typeName}
+                                  type="button"
+                                  onClick={() => onAddNodeToTemplate(template.id, typeName)}
+                                  className="block w-full rounded px-2 py-1 text-left text-xs text-slate-200 hover:bg-indigo-600/25"
+                                >
+                                  + {typeName}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {templateTrees.length > 1 && (
+                            <button
+                              type="button"
+                              title="Удалить шаблон"
+                              onClick={() => onDeleteTemplate(template.id)}
+                              className="rounded p-0.5 text-slate-500 opacity-0 transition hover:bg-rose-500/15 hover:text-rose-400 group-hover:opacity-100"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
                           )}
                         </div>
-                        <span className="truncate font-mono text-[9px] text-indigo-300/75">
-                          {template.matchRule}
-                        </span>
-                      </button>
-
-                      <div className="flex shrink-0 items-center gap-0.5">
-                        <div className="relative group/add">
-                          <button
-                            type="button"
-                            title={`Добавить элемент в «${template.name}»`}
-                            className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-indigo-300"
-                          >
-                            <Plus className="h-3 w-3" />
-                          </button>
-                          <div className="invisible absolute right-0 top-full z-20 mt-0.5 w-40 rounded-md border border-slate-700 bg-slate-900 p-1 shadow-xl group-hover/add:visible group-focus-within/add:visible">
-                            {MVP_SCHEMA_TYPES.map((typeName) => (
-                              <button
-                                key={typeName}
-                                type="button"
-                                onClick={() => onAddNodeToTemplate(template.id, typeName)}
-                                className="block w-full rounded px-2 py-1 text-left text-xs text-slate-200 hover:bg-indigo-600/25"
-                              >
-                                + {typeName}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        {templateTrees.length > 1 && (
-                          <button
-                            type="button"
-                            title="Удалить шаблон"
-                            onClick={() => onDeleteTemplate(template.id)}
-                            className="rounded p-0.5 text-slate-500 opacity-0 transition hover:bg-rose-500/15 hover:text-rose-400 group-hover:opacity-100"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        )}
                       </div>
-                    </div>
+                    )}
 
                     <ul className="space-y-0.5">
                       {tree.map((node) => (
