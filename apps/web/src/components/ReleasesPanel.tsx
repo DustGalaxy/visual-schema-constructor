@@ -1,5 +1,7 @@
 import {
+  Check,
   CheckCircle2,
+  Copy,
   GitCompare,
   History,
   KeyRound,
@@ -55,6 +57,19 @@ export function ReleasesPanel({
   const [projHost, setProjHost] = useState(defaultHost);
   const [fromVer, setFromVer] = useState<number>(1);
   const [toVer, setToVer] = useState<number>(1);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const apiBaseUrl =
+    (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env
+      ?.VITE_API_URL || 'http://127.0.0.1:8080';
+
+  const handleCopy = (key: string, value: string) => {
+    navigator.clipboard.writeText(value);
+    setCopiedKey(key);
+    window.setTimeout(() => {
+      setCopiedKey((prev) => (prev === key ? null : prev));
+    }, 1500);
+  };
 
   useEffect(() => {
     setProjHost(defaultHost);
@@ -288,24 +303,49 @@ export function ReleasesPanel({
         </summary>
 
         <div className="mt-2.5 space-y-2.5 border-t border-slate-800 pt-2.5 text-[11px]">
+          <p className="text-[10px] text-slate-400">
+            Для WordPress установите плагин из{' '}
+            <code className="font-mono text-slate-300">connectors/wordpress/agency-schema-ops/</code>{' '}
+            и вставьте ключи ниже.
+          </p>
           {project ? (
-            <div className="space-y-1 font-mono text-[10px] text-slate-300">
-              <div>
-                <span className="text-slate-500">Project:</span> {project.name} ({project.id})
-              </div>
-              <div>
-                <span className="text-slate-500">allowed_host:</span> {project.allowed_host}
-              </div>
-              {credentials && (
-                <>
-                  <div className="truncate">
-                    <span className="text-slate-500">API Key:</span> {credentials.apiKey}
+            <div className="space-y-1.5 font-mono text-[10px] text-slate-300">
+              {[
+                { key: 'apiUrl', label: 'API URL', value: apiBaseUrl },
+                { key: 'projectId', label: 'Project ID', value: project.id },
+                { key: 'allowedHost', label: 'allowed_host', value: project.allowed_host },
+                ...(credentials
+                  ? [
+                      { key: 'apiKey', label: 'API Key', value: credentials.apiKey },
+                      { key: 'hmacSecret', label: 'HMAC Secret', value: credentials.hmacSecret },
+                    ]
+                  : []),
+              ].map((row) => (
+                <div
+                  key={row.key}
+                  className="flex items-center justify-between gap-2 rounded border border-slate-800/80 bg-slate-950/70 px-2 py-1"
+                >
+                  <div className="min-w-0 truncate">
+                    <span className="text-slate-500">{row.label}: </span>
+                    <span className="text-slate-200">{row.value}</span>
                   </div>
-                  <div className="truncate">
-                    <span className="text-slate-500">HMAC Secret:</span> {credentials.hmacSecret}
-                  </div>
-                </>
-              )}
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(row.key, row.value)}
+                    title={`Скопировать ${row.label}`}
+                    className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-indigo-500/60 hover:text-white"
+                  >
+                    {copiedKey === row.key ? (
+                      <>
+                        <Check className="h-2.5 w-2.5 text-emerald-400" />
+                        <span className="text-emerald-300">OK</span>
+                      </>
+                    ) : (
+                      <Copy className="h-2.5 w-2.5" />
+                    )}
+                  </button>
+                </div>
+              ))}
             </div>
           ) : (
             <p className="text-slate-500">Проект создастся автоматически при первой публикации.</p>

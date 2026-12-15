@@ -13,9 +13,10 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::domain::{
-    ConnectorType, DiffKind, DiffLine, EntityId, Project, ProjectGlobal, ProjectId,
-    ProjectWithCredentials, SnapshotDiff, SnapshotId, SnapshotRecord, TemplateId, TemplateRecord,
-    UrlEntity, UrlOverride,
+    verify_allowed_host, verify_api_key, verify_hmac_sha256, ConnectorDiscovery, ConnectorType,
+    DiffKind, DiffLine, DiscoveredField, DiscoveredPostType, DiscoveredTaxonomy, EntityId, Project,
+    ProjectGlobal, ProjectId, ProjectWithCredentials, SnapshotDiff, SnapshotId, SnapshotRecord,
+    TemplateId, TemplateRecord, UrlEntity, UrlOverride,
 };
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -27,6 +28,9 @@ pub enum AppError {
 
     #[error("validation error: {0}")]
     Validation(String),
+
+    #[error("unauthorized: {0}")]
+    Unauthorized(String),
 
     #[error("forbidden: {0}")]
     Forbidden(String),
@@ -106,6 +110,16 @@ pub trait WorkspaceStore: Send + Sync {
         entity_id: EntityId,
         snapshot_id: SnapshotId,
     ) -> BoxFuture<'_, Result<(), AppError>>;
+
+    fn upsert_discovery(
+        &self,
+        project_id: ProjectId,
+        discovery: ConnectorDiscovery,
+    ) -> BoxFuture<'_, Result<ConnectorDiscovery, AppError>>;
+    fn get_discovery(
+        &self,
+        project_id: ProjectId,
+    ) -> BoxFuture<'_, Result<Option<ConnectorDiscovery>, AppError>>;
 }
 
 #[derive(Debug, Deserialize)]
@@ -171,6 +185,70 @@ pub enum PublishResponse {
 pub struct SnapshotListResponse {
     pub active_lkg_snapshot_id: Option<SnapshotId>,
     pub snapshots: Vec<SnapshotRecord>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ConnectorDiscoveryInput {
+    pub site_url: String,
+    pub wp_version: String,
+    pub env_type: String,
+    #[serde(default)]
+    pub post_types: Vec<DiscoveredPostType>,
+    #[serde(default)]
+    pub taxonomies: Vec<DiscoveredTaxonomy>,
+    #[serde(default)]
+    pub fields: Vec<DiscoveredField>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ConnectorIngestItem {
+    pub source_id: String,
+    pub canonical_url: String,
+    pub entity_type: String,
+    pub locale: Option<String>,
+    #[serde(default)]
+    pub is_paginated: bool,
+    #[serde(default)]
+    pub fields: Map<String, Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ConnectorIngestRequest {
+    #[serde(default)]
+    pub items: Vec<ConnectorIngestItem>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ConnectorIngestItemResult {
+    pub source_id: String,
+    pub entity_id: EntityId,
+    pub outcome: String,
+    pub version: Option<i32>,
+    pub sha256: Option<String>,
+    pub rendered_script: Option<String>,
+    pub gate_status: Option<GateStatus>,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ConnectorIngestResponse {
+    pub results: Vec<ConnectorIngestItemResult>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ConnectorSnapshotPullItem {
+    pub source_id: String,
+    pub canonical_url: String,
+    pub version: i32,
+    pub sha256: String,
+    pub rendered_script: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ConnectorSnapshotsResponse {
+    pub items: Vec<ConnectorSnapshotPullItem>,
 }
 
 pub struct AppService<S: WorkspaceStore> {
@@ -600,6 +678,165 @@ impl<S: WorkspaceStore> AppService<S> {
 
         self.store.set_lkg_pointer(entity_id, snapshot_id).await?;
         Ok(snap)
+    }
+
+    pub async fn authenticate_connector(
+        &self,
+        project_id: ProjectId,
+        api_key: &str,
+        incoming_host: &str,
+        timestamp: i64,
+        signature: &str,
+        raw_body: &[u8],
+    ) -> Result<Project, AppError> {
+        let project = self
+            .store
+            .get_project(project_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("project {}", project_id.0)))?;
+
+        if !verify_api_key(&project.api_key_hash, api_key) {
+            return Err(AppError::Unauthorized("invalid API key".to_string()));
+        }
+
+        if !verify_allowed_host(&project.allowed_host, incoming_host) {
+            return Err(AppError::Forbidden(format!(
+                "host '{}' does not match allowed_host '{}' (staging/dev guard)",
+                incoming_host.trim(),
+                project.allowed_host.as_ref()
+            )));
+        }
+
+        let now_ts = OffsetDateTime::now_utc().unix_timestamp();
+        if !verify_hmac_sha256(&project.hmac_secret, timestamp, now_ts, raw_body, signature) {
+            return Err(AppError::Unauthorized(
+                "invalid or expired HMAC signature".to_string(),
+            ));
+        }
+
+        Ok(project)
+    }
+
+    pub async fn record_connector_discovery(
+        &self,
+        project_id: ProjectId,
+        input: ConnectorDiscoveryInput,
+    ) -> Result<ConnectorDiscovery, AppError> {
+        let _ = self
+            .store
+            .get_project(project_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("project {}", project_id.0)))?;
+
+        let discovery = ConnectorDiscovery {
+            site_url: input.site_url.trim().to_string(),
+            wp_version: input.wp_version.trim().to_string(),
+            env_type: input.env_type.trim().to_string(),
+            post_types: input.post_types,
+            taxonomies: input.taxonomies,
+            fields: input.fields,
+            updated_at: OffsetDateTime::now_utc(),
+        };
+
+        self.store.upsert_discovery(project_id, discovery).await
+    }
+
+    pub async fn get_connector_discovery(
+        &self,
+        project_id: ProjectId,
+    ) -> Result<Option<ConnectorDiscovery>, AppError> {
+        let _ = self
+            .store
+            .get_project(project_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("project {}", project_id.0)))?;
+
+        self.store.get_discovery(project_id).await
+    }
+
+    pub async fn ingest_connector_batch(
+        &self,
+        project_id: ProjectId,
+        input: ConnectorIngestRequest,
+    ) -> Result<ConnectorIngestResponse, AppError> {
+        let mut results = Vec::with_capacity(input.items.len());
+        for item in input.items {
+            let source_id = item.source_id.clone();
+            let entity = self
+                .upsert_entity(
+                    project_id,
+                    UpsertEntityInput {
+                        source_id: item.source_id,
+                        canonical_url: item.canonical_url,
+                        entity_type: item.entity_type,
+                        locale: item.locale,
+                        is_paginated: item.is_paginated,
+                        variables_mirror: item.fields,
+                    },
+                )
+                .await?;
+
+            match self.publish_entity(project_id, entity.id).await? {
+                PublishResponse::Published { snapshot } => {
+                    results.push(ConnectorIngestItemResult {
+                        source_id,
+                        entity_id: entity.id,
+                        outcome: "published".to_string(),
+                        version: Some(snapshot.version),
+                        sha256: Some(snapshot.sha256),
+                        rendered_script: Some(snapshot.rendered_script),
+                        gate_status: Some(snapshot.gate_status),
+                        diagnostics: Vec::new(),
+                    });
+                }
+                PublishResponse::BlockedKeepLkg {
+                    active_lkg_version,
+                    diagnostics,
+                    ..
+                } => {
+                    let active_lkg = self.store.get_lkg_snapshot(entity.id).await?;
+                    results.push(ConnectorIngestItemResult {
+                        source_id,
+                        entity_id: entity.id,
+                        outcome: "blocked_keep_lkg".to_string(),
+                        version: active_lkg_version,
+                        sha256: active_lkg.as_ref().map(|s| s.sha256.clone()),
+                        rendered_script: active_lkg.map(|s| s.rendered_script),
+                        gate_status: Some(GateStatus::Error),
+                        diagnostics,
+                    });
+                }
+            }
+        }
+
+        Ok(ConnectorIngestResponse { results })
+    }
+
+    pub async fn pull_connector_snapshots(
+        &self,
+        project_id: ProjectId,
+        source_id_filter: Option<&str>,
+    ) -> Result<ConnectorSnapshotsResponse, AppError> {
+        let entities = self.store.list_entities(project_id).await?;
+        let mut items = Vec::new();
+        for entity in entities {
+            if let Some(filter) = source_id_filter {
+                if entity.source_id != filter {
+                    continue;
+                }
+            }
+            if let Some(lkg) = self.store.get_lkg_snapshot(entity.id).await? {
+                items.push(ConnectorSnapshotPullItem {
+                    source_id: entity.source_id,
+                    canonical_url: entity.canonical_url,
+                    version: lkg.version,
+                    sha256: lkg.sha256,
+                    rendered_script: lkg.rendered_script,
+                    updated_at: lkg.created_at,
+                });
+            }
+        }
+        Ok(ConnectorSnapshotsResponse { items })
     }
 }
 

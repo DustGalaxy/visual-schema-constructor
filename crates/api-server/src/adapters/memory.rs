@@ -5,8 +5,8 @@ use tokio::sync::RwLock;
 
 use crate::application::{AppError, BoxFuture, WorkspaceStore};
 use crate::domain::{
-    EntityId, Project, ProjectGlobal, ProjectId, SnapshotId, SnapshotRecord, TemplateId,
-    TemplateRecord, UrlEntity, UrlOverride,
+    ConnectorDiscovery, EntityId, Project, ProjectGlobal, ProjectId, SnapshotId, SnapshotRecord,
+    TemplateId, TemplateRecord, UrlEntity, UrlOverride,
 };
 
 #[derive(Default)]
@@ -18,6 +18,7 @@ struct MemoryState {
     overrides: HashMap<EntityId, UrlOverride>,
     snapshots: HashMap<SnapshotId, SnapshotRecord>,
     lkg: HashMap<EntityId, SnapshotId>,
+    discoveries: HashMap<ProjectId, ConnectorDiscovery>,
 }
 
 #[derive(Clone, Default)]
@@ -245,6 +246,28 @@ impl WorkspaceStore for InMemoryStore {
             let mut state = self.inner.write().await;
             state.lkg.insert(entity_id, snapshot_id);
             Ok(())
+        })
+    }
+
+    fn upsert_discovery(
+        &self,
+        project_id: ProjectId,
+        discovery: ConnectorDiscovery,
+    ) -> BoxFuture<'_, Result<ConnectorDiscovery, AppError>> {
+        Box::pin(async move {
+            let mut state = self.inner.write().await;
+            state.discoveries.insert(project_id, discovery.clone());
+            Ok(discovery)
+        })
+    }
+
+    fn get_discovery(
+        &self,
+        project_id: ProjectId,
+    ) -> BoxFuture<'_, Result<Option<ConnectorDiscovery>, AppError>> {
+        Box::pin(async move {
+            let state = self.inner.read().await;
+            Ok(state.discoveries.get(&project_id).cloned())
         })
     }
 }

@@ -2,7 +2,7 @@ use hmac::{Hmac, Mac};
 use schema_core::{AllowedHost, GateStatus, GraphDocument, LocaleCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -153,6 +153,107 @@ pub struct SnapshotDiff {
     pub lines: Vec<DiffLine>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscoveredPostType {
+    pub slug: String,
+    pub label: String,
+    #[serde(default)]
+    pub has_archive: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscoveredTaxonomy {
+    pub slug: String,
+    pub label: String,
+    #[serde(default)]
+    pub object_types: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscoveredField {
+    pub key: String,
+    pub label: String,
+    pub source: String,
+    pub value_type: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConnectorDiscovery {
+    pub site_url: String,
+    pub wp_version: String,
+    pub env_type: String,
+    #[serde(default)]
+    pub post_types: Vec<DiscoveredPostType>,
+    #[serde(default)]
+    pub taxonomies: Vec<DiscoveredTaxonomy>,
+    #[serde(default)]
+    pub fields: Vec<DiscoveredField>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebhookSnapshotItem {
+    pub source_id: String,
+    pub canonical_url: String,
+    pub version: i32,
+    pub sha256: String,
+    pub rendered_script: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedWebhookPayload {
+    pub timestamp: i64,
+    pub signature: String,
+    pub body_json: String,
+}
+
+/// Verifies a raw API key against its stored hex-encoded SHA-256 hash in constant time.
+pub fn verify_api_key(expected_hash_hex: &str, provided_api_key: &str) -> bool {
+    let mut hasher = Sha256::new();
+    hasher.update(provided_api_key.trim().as_bytes());
+    let actual_bytes = hasher.finalize();
+    let Ok(expected_bytes) = hex::decode(expected_hash_hex.trim()) else {
+        return false;
+    };
+    if expected_bytes.len() != actual_bytes.len() {
+        return false;
+    }
+    bool::from(expected_bytes.ct_eq(&actual_bytes))
+}
+
+/// Serializes and HMAC-SHA256 signs an outbound webhook envelope for a delivery connector.
+pub fn build_signed_webhook_payload(
+    secret: &str,
+    timestamp: i64,
+    event: &str,
+    project_id: ProjectId,
+    items: Vec<WebhookSnapshotItem>,
+) -> Result<SignedWebhookPayload, String> {
+    #[derive(Serialize)]
+    struct WebhookEnvelope<'a> {
+        event: &'a str,
+        project_id: ProjectId,
+        timestamp: i64,
+        items: Vec<WebhookSnapshotItem>,
+    }
+
+    let envelope = WebhookEnvelope {
+        event,
+        project_id,
+        timestamp,
+        items,
+    };
+    let body_json =
+        serde_json::to_string(&envelope).map_err(|e| format!("webhook serialize error: {e}"))?;
+    let signature = sign_hmac_sha256(secret, timestamp, body_json.as_bytes())?;
+    Ok(SignedWebhookPayload {
+        timestamp,
+        signature,
+        body_json,
+    })
+}
+
 /// Verifies incoming host matches `project.allowed_host` (prevents staging/dev clones).
 pub fn verify_allowed_host(allowed: &AllowedHost, incoming_host: &str) -> bool {
     let normalized = incoming_host
@@ -228,5 +329,43 @@ mod tests {
         assert!(!verify_hmac_sha256(secret, ts, ts + 301, body, &sig));
         assert!(!verify_hmac_sha256(secret, ts, ts + 10, body, "deadbeef"));
         assert!(!verify_hmac_sha256("wrong", ts, ts + 10, body, &sig));
+    }
+
+    #[test]
+    fn api_key_constant_time_verification() {
+        let raw_key = "sk_ops_example_key_123";
+        let mut hasher = Sha256::new();
+        hasher.update(raw_key.as_bytes());
+        let expected_hash = hex::encode(hasher.finalize());
+
+        assert!(verify_api_key(&expected_hash, raw_key));
+        assert!(verify_api_key(&expected_hash, " sk_ops_example_key_123 "));
+        assert!(!verify_api_key(&expected_hash, "sk_ops_wrong_key"));
+        assert!(!verify_api_key("not_hex", raw_key));
+    }
+
+    #[test]
+    fn signed_webhook_payload_passes_hmac_verification() {
+        let secret = "whsec_secret_abc";
+        let ts = 1_765_000_000;
+        let pid = ProjectId(Uuid::new_v4());
+        let items = vec![WebhookSnapshotItem {
+            source_id: "wp:post:142".to_string(),
+            canonical_url: "https://shop.example.com/products/audit/".to_string(),
+            version: 1,
+            sha256: "abc123".to_string(),
+            rendered_script: "<script type=\"application/ld+json\">{}</script>".to_string(),
+        }];
+
+        let signed =
+            build_signed_webhook_payload(secret, ts, "snapshot.upsert", pid, items).unwrap();
+
+        assert!(verify_hmac_sha256(
+            secret,
+            signed.timestamp,
+            ts + 5,
+            signed.body_json.as_bytes(),
+            &signed.signature,
+        ));
     }
 }

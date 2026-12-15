@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -11,8 +12,8 @@ use tower_http::cors::CorsLayer;
 use uuid::Uuid;
 
 use crate::application::{
-    AppError, AppService, CreateProjectInput, CreateTemplateInput, UpsertEntityInput,
-    UpsertGlobalInput, UpsertOverrideInput, WorkspaceStore,
+    AppError, AppService, ConnectorDiscoveryInput, ConnectorIngestRequest, CreateProjectInput,
+    CreateTemplateInput, UpsertEntityInput, UpsertGlobalInput, UpsertOverrideInput, WorkspaceStore,
 };
 use crate::domain::{EntityId, ProjectId, SnapshotId};
 
@@ -29,6 +30,7 @@ impl IntoResponse for ApiError {
         let status = match &self.0 {
             AppError::NotFound(_) => StatusCode::NOT_FOUND,
             AppError::Validation(_) | AppError::Core(_) => StatusCode::BAD_REQUEST,
+            AppError::Unauthorized(_) => StatusCode::UNAUTHORIZED,
             AppError::Forbidden(_) => StatusCode::FORBIDDEN,
             AppError::Conflict(_) => StatusCode::CONFLICT,
             AppError::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -46,6 +48,52 @@ pub struct DiffQuery {
 #[derive(Deserialize)]
 pub struct RollbackInput {
     pub snapshot_id: Uuid,
+}
+
+#[derive(Deserialize)]
+pub struct SnapshotPullQuery {
+    pub source_id: Option<String>,
+}
+
+struct ConnectorAuthHeaders {
+    api_key: String,
+    host: String,
+    timestamp: i64,
+    signature: String,
+}
+
+fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Result<&'a str, AppError> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::Unauthorized(format!("missing or invalid header '{name}'")))
+}
+
+fn extract_connector_auth(headers: &HeaderMap) -> Result<ConnectorAuthHeaders, AppError> {
+    let auth_raw = header_str(headers, "authorization")?;
+    let api_key = auth_raw
+        .strip_prefix("Bearer ")
+        .or_else(|| auth_raw.strip_prefix("bearer "))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::Unauthorized("invalid Bearer authorization header".to_string()))?
+        .to_string();
+
+    let host = header_str(headers, "x-schemaops-host")?.to_string();
+    let ts_str = header_str(headers, "x-schemaops-timestamp")?;
+    let timestamp = ts_str
+        .parse::<i64>()
+        .map_err(|_| AppError::Unauthorized("invalid x-schemaops-timestamp header".to_string()))?;
+    let signature = header_str(headers, "x-schemaops-signature")?.to_string();
+
+    Ok(ConnectorAuthHeaders {
+        api_key,
+        host,
+        timestamp,
+        signature,
+    })
 }
 
 pub fn build_router<S: WorkspaceStore + 'static>(service: Arc<AppService<S>>) -> Router {
@@ -86,6 +134,22 @@ pub fn build_router<S: WorkspaceStore + 'static>(service: Arc<AppService<S>>) ->
         .route(
             "/api/v1/projects/{project_id}/entities/{entity_id}/rollback",
             post(rollback_entity::<S>),
+        )
+        .route(
+            "/api/v1/projects/{project_id}/discovery",
+            get(get_discovery::<S>),
+        )
+        .route(
+            "/api/v1/connector/projects/{project_id}/discovery",
+            post(connector_discovery::<S>),
+        )
+        .route(
+            "/api/v1/connector/projects/{project_id}/ingest",
+            post(connector_ingest::<S>),
+        )
+        .route(
+            "/api/v1/connector/projects/{project_id}/snapshots",
+            get(connector_pull_snapshots::<S>),
         )
         .layer(CorsLayer::permissive())
         .with_state(service)
@@ -223,4 +287,85 @@ async fn rollback_entity<S: WorkspaceStore>(
         )
         .await?;
     Ok(Json(restored))
+}
+
+async fn get_discovery<S: WorkspaceStore>(
+    State(svc): State<Arc<AppService<S>>>,
+    Path(project_id): Path<Uuid>,
+) -> Result<impl IntoResponse, ApiError> {
+    let discovery = svc.get_connector_discovery(ProjectId(project_id)).await?;
+    Ok(Json(discovery))
+}
+
+async fn connector_discovery<S: WorkspaceStore>(
+    State(svc): State<Arc<AppService<S>>>,
+    Path(project_id): Path<Uuid>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<impl IntoResponse, ApiError> {
+    let auth = extract_connector_auth(&headers)?;
+    svc.authenticate_connector(
+        ProjectId(project_id),
+        &auth.api_key,
+        &auth.host,
+        auth.timestamp,
+        &auth.signature,
+        &body,
+    )
+    .await?;
+
+    let input: ConnectorDiscoveryInput = serde_json::from_slice(&body)
+        .map_err(|e| AppError::Validation(format!("invalid discovery JSON: {e}")))?;
+    let saved = svc
+        .record_connector_discovery(ProjectId(project_id), input)
+        .await?;
+    Ok(Json(saved))
+}
+
+async fn connector_ingest<S: WorkspaceStore>(
+    State(svc): State<Arc<AppService<S>>>,
+    Path(project_id): Path<Uuid>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<impl IntoResponse, ApiError> {
+    let auth = extract_connector_auth(&headers)?;
+    svc.authenticate_connector(
+        ProjectId(project_id),
+        &auth.api_key,
+        &auth.host,
+        auth.timestamp,
+        &auth.signature,
+        &body,
+    )
+    .await?;
+
+    let input: ConnectorIngestRequest = serde_json::from_slice(&body)
+        .map_err(|e| AppError::Validation(format!("invalid ingest JSON: {e}")))?;
+    let res = svc
+        .ingest_connector_batch(ProjectId(project_id), input)
+        .await?;
+    Ok(Json(res))
+}
+
+async fn connector_pull_snapshots<S: WorkspaceStore>(
+    State(svc): State<Arc<AppService<S>>>,
+    Path(project_id): Path<Uuid>,
+    headers: HeaderMap,
+    Query(query): Query<SnapshotPullQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let auth = extract_connector_auth(&headers)?;
+    svc.authenticate_connector(
+        ProjectId(project_id),
+        &auth.api_key,
+        &auth.host,
+        auth.timestamp,
+        &auth.signature,
+        b"",
+    )
+    .await?;
+
+    let res = svc
+        .pull_connector_snapshots(ProjectId(project_id), query.source_id.as_deref())
+        .await?;
+    Ok(Json(res))
 }

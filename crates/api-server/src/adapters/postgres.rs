@@ -7,8 +7,8 @@ use uuid::Uuid;
 
 use crate::application::{AppError, BoxFuture, WorkspaceStore};
 use crate::domain::{
-    ConnectorType, EntityId, Project, ProjectGlobal, ProjectId, SnapshotId, SnapshotRecord,
-    TemplateId, TemplateRecord, UrlEntity, UrlOverride,
+    ConnectorDiscovery, ConnectorType, EntityId, Project, ProjectGlobal, ProjectId, SnapshotId,
+    SnapshotRecord, TemplateId, TemplateRecord, UrlEntity, UrlOverride,
 };
 
 #[derive(Clone)]
@@ -616,6 +616,54 @@ impl WorkspaceStore for PgStore {
             .map_err(db_err)?;
 
             Ok(())
+        })
+    }
+
+    fn upsert_discovery(
+        &self,
+        project_id: ProjectId,
+        discovery: ConnectorDiscovery,
+    ) -> BoxFuture<'_, Result<ConnectorDiscovery, AppError>> {
+        Box::pin(async move {
+            let discovery_val =
+                serde_json::to_value(&discovery).map_err(|e| AppError::Storage(e.to_string()))?;
+            sqlx::query(
+                r#"
+                UPDATE projects
+                SET connector_discovery = $2, updated_at = now()
+                WHERE id = $1
+                "#,
+            )
+            .bind(project_id.0)
+            .bind(discovery_val)
+            .execute(&self.pool)
+            .await
+            .map_err(db_err)?;
+
+            Ok(discovery)
+        })
+    }
+
+    fn get_discovery(
+        &self,
+        project_id: ProjectId,
+    ) -> BoxFuture<'_, Result<Option<ConnectorDiscovery>, AppError>> {
+        Box::pin(async move {
+            let row = sqlx::query("SELECT connector_discovery FROM projects WHERE id = $1")
+                .bind(project_id.0)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(db_err)?;
+
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let val: Option<Value> = row.try_get("connector_discovery").map_err(db_err)?;
+            val.map(|v| {
+                serde_json::from_value::<ConnectorDiscovery>(v)
+                    .map_err(|e| AppError::Storage(e.to_string()))
+            })
+            .transpose()
         })
     }
 }
