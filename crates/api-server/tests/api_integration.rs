@@ -799,3 +799,76 @@ async fn test_discovery_webhook_url_triggers_signed_push_on_publish() {
         &sig
     ));
 }
+
+#[tokio::test]
+async fn test_rotate_project_credentials_invalidates_old_and_activates_new() {
+    let service = Arc::new(AppService::new(InMemoryStore::default()).unwrap());
+    let app = build_router(service);
+
+    let (status, proj_res) = send_json(
+        &app,
+        "POST",
+        "/api/v1/projects",
+        Some(json!({
+            "name": "Rotate Creds Test",
+            "allowed_host": "example.com",
+            "connector_type": "wordpress"
+        })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED);
+    let project_id = proj_res["project"]["id"].as_str().unwrap().to_string();
+    let old_key = proj_res["api_key"].as_str().unwrap().to_string();
+    let old_secret = proj_res["hmac_secret"].as_str().unwrap().to_string();
+
+    let (status, rot_res) = send_json(
+        &app,
+        "POST",
+        &format!("/api/v1/projects/{project_id}/rotate-credentials"),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    let new_key = rot_res["api_key"].as_str().unwrap().to_string();
+    let new_secret = rot_res["hmac_secret"].as_str().unwrap().to_string();
+    assert_ne!(old_key, new_key);
+    assert_ne!(old_secret, new_secret);
+
+    let now_ts = OffsetDateTime::now_utc().unix_timestamp();
+
+    // Old credentials must be rejected with 401
+    let (status, _) = send_connector_signed(
+        &app,
+        "GET",
+        &format!("/api/v1/connector/projects/{project_id}/snapshots"),
+        ConnectorCreds {
+            api_key: &old_key,
+            hmac_secret: &old_secret,
+            host: "example.com",
+            timestamp: now_ts,
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // New credentials must succeed with 200
+    let (status, _) = send_connector_signed(
+        &app,
+        "GET",
+        &format!("/api/v1/connector/projects/{project_id}/snapshots"),
+        ConnectorCreds {
+            api_key: &new_key,
+            hmac_secret: &new_secret,
+            host: "example.com",
+            timestamp: now_ts,
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK);
+}

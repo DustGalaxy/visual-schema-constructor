@@ -35,7 +35,7 @@ interface ReleasesPanelProps {
   onRefreshHealth: () => void;
   onSelectEntity: (entityId: string) => void;
   onPublish: () => void;
-  onCreateProject: (name: string, allowedHost: string) => void;
+  onRotateCredentials: () => void;
   onLoadDiff: (fromVersion: number, toVersion: number) => void;
   onRollback: (snapshotId: string) => void;
 }
@@ -52,16 +52,13 @@ export function ReleasesPanel({
   activeLkgSnapshotId,
   lastPublish,
   diff,
-  defaultHost,
   onRefreshHealth,
   onSelectEntity,
   onPublish,
-  onCreateProject,
+  onRotateCredentials,
   onLoadDiff,
   onRollback,
 }: ReleasesPanelProps) {
-  const [projName, setProjName] = useState('Agency Client');
-  const [projHost, setProjHost] = useState(defaultHost);
   const [fromVer, setFromVer] = useState<number>(1);
   const [toVer, setToVer] = useState<number>(1);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -77,10 +74,6 @@ export function ReleasesPanel({
       setCopiedKey((prev) => (prev === key ? null : prev));
     }, 1500);
   };
-
-  useEffect(() => {
-    setProjHost(defaultHost);
-  }, [defaultHost]);
 
   useEffect(() => {
     if (diff) {
@@ -358,12 +351,6 @@ export function ReleasesPanel({
                 { key: 'apiUrl', label: 'API URL', value: apiBaseUrl },
                 { key: 'projectId', label: 'Project ID', value: project.id },
                 { key: 'allowedHost', label: 'allowed_host', value: project.allowed_host },
-                ...(credentials
-                  ? [
-                      { key: 'apiKey', label: 'API Key', value: credentials.apiKey },
-                      { key: 'hmacSecret', label: 'HMAC Secret', value: credentials.hmacSecret },
-                    ]
-                  : []),
               ].map((row) => (
                 <div
                   key={row.key}
@@ -390,38 +377,74 @@ export function ReleasesPanel({
                   </button>
                 </div>
               ))}
+
+              {credentials ? (
+                <>
+                  {[
+                    { key: 'apiKey', label: 'API Key', value: credentials.apiKey },
+                    { key: 'hmacSecret', label: 'HMAC Secret', value: credentials.hmacSecret },
+                  ].map((row) => (
+                    <div
+                      key={row.key}
+                      className="flex items-center justify-between gap-2 rounded border border-emerald-500/30 bg-slate-950/70 px-2 py-1"
+                    >
+                      <div className="min-w-0 truncate">
+                        <span className="text-slate-500">{row.label}: </span>
+                        <span className="text-emerald-300">{row.value}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(row.key, row.value)}
+                        title={`Скопировать ${row.label}`}
+                        className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-indigo-500/60 hover:text-white"
+                      >
+                        {copiedKey === row.key ? (
+                          <>
+                            <Check className="h-2.5 w-2.5 text-emerald-400" />
+                            <span className="text-emerald-300">OK</span>
+                          </>
+                        ) : (
+                          <Copy className="h-2.5 w-2.5" />
+                        )}
+                      </button>
+                    </div>
+                  ))}
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      disabled={!apiOnline || busy}
+                      onClick={onRotateCredentials}
+                      className="inline-flex items-center gap-1.5 rounded border border-slate-700 bg-slate-800 px-2 py-1 font-sans text-[10px] text-slate-300 hover:border-amber-500/50 hover:text-amber-200 disabled:opacity-40"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      Перевыпустить ключи
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-1.5 rounded border border-amber-500/30 bg-amber-500/10 p-2 font-sans text-[11px] text-amber-200">
+                  <div className="font-mono text-[10px] text-amber-300/90">
+                    API Key: sk_ops_•••••••••••••••• · HMAC Secret: whsec_••••••••••••••••
+                  </div>
+                  <p className="text-[10px] text-amber-200/80">
+                    Секретные ключи не хранятся в открытом виде после перезагрузки. Нажмите ниже,
+                    чтобы выпустить новую пару ключей для подключения сайта.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={!apiOnline || busy}
+                    onClick={onRotateCredentials}
+                    className="inline-flex items-center gap-1.5 rounded bg-amber-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-amber-500 disabled:opacity-40"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Показать / перевыпустить ключи
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <p className="text-slate-500">Проект создастся автоматически при первой публикации.</p>
           )}
-
-          <div className="space-y-1.5 border-t border-slate-800/70 pt-2">
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              Создать новый проект
-            </div>
-            <input
-              type="text"
-              value={projName}
-              onChange={(e) => setProjName(e.target.value)}
-              placeholder="Название проекта"
-              className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100"
-            />
-            <input
-              type="text"
-              value={projHost}
-              onChange={(e) => setProjHost(e.target.value)}
-              placeholder="shop.example.com"
-              className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-slate-100"
-            />
-            <button
-              type="button"
-              disabled={!apiOnline || busy || !projName.trim() || !projHost.trim()}
-              onClick={() => onCreateProject(projName, projHost)}
-              className="w-full rounded bg-slate-800 px-2 py-1 text-xs font-medium text-slate-200 ring-1 ring-slate-700 hover:bg-slate-700 disabled:opacity-40"
-            >
-              Создать проект
-            </button>
-          </div>
         </div>
       </details>
     </div>

@@ -129,6 +129,10 @@ pub fn build_router_with_config<S: WorkspaceStore + 'static>(
             post(create_project::<S>).get(list_projects::<S>),
         )
         .route(
+            "/api/v1/projects/{project_id}/rotate-credentials",
+            post(rotate_project_credentials::<S>),
+        )
+        .route(
             "/api/v1/projects/{project_id}/globals/{locale}",
             put(upsert_global::<S>).get(get_global::<S>),
         )
@@ -222,6 +226,16 @@ async fn list_projects<S: WorkspaceStore>(
 ) -> Result<impl IntoResponse, ApiError> {
     let list = svc.list_projects().await?;
     Ok(Json(list))
+}
+
+async fn rotate_project_credentials<S: WorkspaceStore>(
+    State(svc): State<Arc<AppService<S>>>,
+    Path(project_id): Path<Uuid>,
+) -> Result<impl IntoResponse, ApiError> {
+    let rotated = svc
+        .rotate_project_credentials(ProjectId(project_id))
+        .await?;
+    Ok(Json(rotated))
 }
 
 async fn upsert_global<S: WorkspaceStore>(

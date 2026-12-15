@@ -284,4 +284,22 @@ impl WorkspaceStore for InMemoryStore {
             Ok(())
         })
     }
+
+    fn update_project_credentials(
+        &self,
+        project_id: ProjectId,
+        api_key_hash: String,
+        hmac_secret: String,
+    ) -> BoxFuture<'_, Result<Project, AppError>> {
+        Box::pin(async move {
+            let mut state = self.inner.write().await;
+            let proj = state
+                .projects
+                .get_mut(&project_id)
+                .ok_or_else(|| AppError::NotFound(format!("project {}", project_id.0)))?;
+            proj.api_key_hash = api_key_hash;
+            proj.hmac_secret = hmac_secret;
+            Ok(proj.clone())
+        })
+    }
 }

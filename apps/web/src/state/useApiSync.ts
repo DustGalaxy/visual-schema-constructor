@@ -11,6 +11,7 @@ import {
   listTemplates,
   publishEntity,
   rollbackEntity,
+  rotateProjectCredentials,
   upsertEntity,
   upsertGlobal,
   upsertOverride,
@@ -40,6 +41,33 @@ export interface LoadedProjectState {
   templates: TemplateEntry[];
   overrideDoc?: GraphDocument;
   variables: Record<string, unknown> | null;
+}
+
+function saveSessionCredentials(
+  projectId: string,
+  creds: { apiKey: string; hmacSecret: string },
+): void {
+  try {
+    sessionStorage.setItem(`aso_creds_${projectId}`, JSON.stringify(creds));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadSessionCredentials(
+  projectId: string,
+): { apiKey: string; hmacSecret: string } | null {
+  try {
+    const raw = sessionStorage.getItem(`aso_creds_${projectId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { apiKey?: unknown; hmacSecret?: unknown };
+    if (typeof parsed.apiKey === 'string' && typeof parsed.hmacSecret === 'string') {
+      return { apiKey: parsed.apiKey, hmacSecret: parsed.hmacSecret };
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 function extractEntityType(matchRule?: string): string {
@@ -146,7 +174,7 @@ export function useApiSync() {
         ]);
 
         setProject(target);
-        setCredentials(null);
+        setCredentials(loadSessionCredentials(target.id));
         setLastPublish(null);
         setEntities(entityList);
 
@@ -263,9 +291,11 @@ export function useApiSync() {
           override_ir: overrideDoc,
         });
 
+        const creds = { apiKey: created.api_key, hmacSecret: created.hmac_secret };
+        saveSessionCredentials(created.project.id, creds);
         setProjects((prev) => [created.project, ...prev]);
         setProject(created.project);
-        setCredentials({ apiKey: created.api_key, hmacSecret: created.hmac_secret });
+        setCredentials(creds);
         setEntities([savedEntity]);
         setEntity(savedEntity);
         setSnapshots([]);
@@ -313,9 +343,11 @@ export function useApiSync() {
             connector_type: 'manual',
           });
           targetProject = created.project;
+          const creds = { apiKey: created.api_key, hmacSecret: created.hmac_secret };
+          saveSessionCredentials(created.project.id, creds);
           setProjects((prev) => [created.project, ...prev]);
           setProject(created.project);
-          setCredentials({ apiKey: created.api_key, hmacSecret: created.hmac_secret });
+          setCredentials(creds);
         }
 
         await upsertGlobal(targetProject.id, targetProject.default_locale, {
@@ -422,6 +454,23 @@ export function useApiSync() {
     [project, entity, refreshSnapshotsAndDiff],
   );
 
+  const rotateCredentials = useCallback(async () => {
+    if (!project) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const rotated = await rotateProjectCredentials(project.id);
+      const creds = { apiKey: rotated.api_key, hmacSecret: rotated.hmac_secret };
+      saveSessionCredentials(rotated.project.id, creds);
+      setProject(rotated.project);
+      setCredentials(creds);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [project]);
+
   const activeLkgVersion =
     snapshots.find((s) => s.id === activeLkgSnapshotId)?.version ?? null;
 
@@ -447,5 +496,6 @@ export function useApiSync() {
     publishWorkspace,
     loadDiff,
     rollbackTo,
+    rotateCredentials,
   };
 }

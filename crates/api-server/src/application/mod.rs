@@ -127,6 +127,12 @@ pub trait WorkspaceStore: Send + Sync {
         project_id: ProjectId,
         url: Option<String>,
     ) -> BoxFuture<'_, Result<(), AppError>>;
+    fn update_project_credentials(
+        &self,
+        project_id: ProjectId,
+        api_key_hash: String,
+        hmac_secret: String,
+    ) -> BoxFuture<'_, Result<Project, AppError>>;
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -429,6 +435,39 @@ impl<S: WorkspaceStore> AppService<S> {
 
     pub async fn list_projects(&self) -> Result<Vec<Project>, AppError> {
         self.store.list_projects().await
+    }
+
+    pub async fn rotate_project_credentials(
+        &self,
+        project_id: ProjectId,
+    ) -> Result<ProjectWithCredentials, AppError> {
+        let _ = self
+            .store
+            .get_project(project_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("project {}", project_id.0)))?;
+
+        let api_key = format!("sk_ops_{}", Uuid::new_v4().simple());
+        let hmac_secret = format!(
+            "whsec_{}{}",
+            Uuid::new_v4().simple(),
+            Uuid::new_v4().simple()
+        );
+
+        let mut hasher = Sha256::new();
+        hasher.update(api_key.as_bytes());
+        let api_key_hash = hex::encode(hasher.finalize());
+
+        let updated = self
+            .store
+            .update_project_credentials(project_id, api_key_hash, hmac_secret.clone())
+            .await?;
+
+        Ok(ProjectWithCredentials {
+            project: updated,
+            api_key,
+            hmac_secret,
+        })
     }
 
     pub async fn upsert_global(

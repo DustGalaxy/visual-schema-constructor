@@ -693,4 +693,31 @@ impl WorkspaceStore for PgStore {
             Ok(())
         })
     }
+
+    fn update_project_credentials(
+        &self,
+        project_id: ProjectId,
+        api_key_hash: String,
+        hmac_secret: String,
+    ) -> BoxFuture<'_, Result<Project, AppError>> {
+        Box::pin(async move {
+            let row = sqlx::query(
+                r#"
+                UPDATE projects
+                SET api_key_hash = $2, hmac_secret_enc = $3, updated_at = now()
+                WHERE id = $1
+                RETURNING id, name, allowed_host, locales, default_locale, api_key_hash, hmac_secret_enc, connector_type, connector_webhook_url, created_at
+                "#,
+            )
+            .bind(project_id.0)
+            .bind(&api_key_hash)
+            .bind(hmac_secret.as_bytes())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(db_err)?
+            .ok_or_else(|| AppError::NotFound(format!("project {}", project_id.0)))?;
+
+            map_project_row(&row)
+        })
+    }
 }

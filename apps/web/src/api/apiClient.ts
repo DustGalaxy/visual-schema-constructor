@@ -138,6 +138,12 @@ export function listProjects(): Promise<Project[]> {
   return request<Project[]>('/api/v1/projects');
 }
 
+export function rotateProjectCredentials(projectId: string): Promise<ProjectWithCredentials> {
+  return request<ProjectWithCredentials>(`/api/v1/projects/${projectId}/rotate-credentials`, {
+    method: 'POST',
+  });
+}
+
 export function createProject(input: {
   name: string;
   allowed_host: string;

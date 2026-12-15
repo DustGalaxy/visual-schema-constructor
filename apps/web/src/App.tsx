@@ -310,7 +310,7 @@ export function App() {
               onRefreshHealth={apiSync.refreshHealth}
               onSelectEntity={handleSelectEntity}
               onPublish={handlePublish}
-              onCreateProject={apiSync.createNewProject}
+              onRotateCredentials={apiSync.rotateCredentials}
               onLoadDiff={apiSync.loadDiff}
               onRollback={apiSync.rollbackTo}
             />
