@@ -3,6 +3,7 @@ use std::sync::Arc;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -11,6 +12,7 @@ use serde_json::json;
 use tower_http::cors::CorsLayer;
 use uuid::Uuid;
 
+use crate::adapters::dev_trace::{trace_http_middleware, DevTraceStore};
 use crate::application::{
     AppError, AppService, ConnectorDiscoveryInput, ConnectorIngestRequest, CreateProjectInput,
     CreateTemplateInput, UpsertEntityInput, UpsertGlobalInput, UpsertOverrideInput, WorkspaceStore,
@@ -96,8 +98,29 @@ fn extract_connector_auth(headers: &HeaderMap) -> Result<ConnectorAuthHeaders, A
     })
 }
 
+pub struct RouterConfig {
+    pub dev_mode: bool,
+    pub storage_engine: String,
+}
+
+impl Default for RouterConfig {
+    fn default() -> Self {
+        Self {
+            dev_mode: true,
+            storage_engine: "in_memory".to_string(),
+        }
+    }
+}
+
 pub fn build_router<S: WorkspaceStore + 'static>(service: Arc<AppService<S>>) -> Router {
-    Router::new()
+    build_router_with_config(service, RouterConfig::default())
+}
+
+pub fn build_router_with_config<S: WorkspaceStore + 'static>(
+    service: Arc<AppService<S>>,
+    config: RouterConfig,
+) -> Router {
+    let mut router = Router::new()
         .route("/health", get(health))
         .route(
             "/api/v1/projects",
@@ -151,8 +174,31 @@ pub fn build_router<S: WorkspaceStore + 'static>(service: Arc<AppService<S>>) ->
             "/api/v1/connector/projects/{project_id}/snapshots",
             get(connector_pull_snapshots::<S>),
         )
-        .layer(CorsLayer::permissive())
-        .with_state(service)
+        .with_state(service.clone());
+
+    if config.dev_mode {
+        let trace_store = DevTraceStore::new(200);
+        let traces_router = Router::new()
+            .route(
+                "/api/v1/dev/traces",
+                get(dev_list_traces).delete(dev_clear_traces),
+            )
+            .with_state(trace_store.clone());
+        let db_router = Router::new()
+            .route("/api/v1/dev/db", get(dev_db_overview::<S>))
+            .with_state((service, config.storage_engine));
+
+        router =
+            router
+                .merge(traces_router)
+                .merge(db_router)
+                .layer(middleware::from_fn_with_state(
+                    trace_store,
+                    trace_http_middleware,
+                ));
+    }
+
+    router.layer(CorsLayer::permissive())
 }
 
 async fn health() -> impl IntoResponse {
@@ -368,4 +414,21 @@ async fn connector_pull_snapshots<S: WorkspaceStore>(
         .pull_connector_snapshots(ProjectId(project_id), query.source_id.as_deref())
         .await?;
     Ok(Json(res))
+}
+
+async fn dev_list_traces(State(store): State<DevTraceStore>) -> impl IntoResponse {
+    let traces = store.list_newest_first().await;
+    Json(json!({ "traces": traces }))
+}
+
+async fn dev_clear_traces(State(store): State<DevTraceStore>) -> impl IntoResponse {
+    store.clear().await;
+    Json(json!({ "cleared": true }))
+}
+
+async fn dev_db_overview<S: WorkspaceStore>(
+    State((svc, storage_engine)): State<(Arc<AppService<S>>, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    let overview = svc.dev_db_overview(&storage_engine).await?;
+    Ok(Json(overview))
 }

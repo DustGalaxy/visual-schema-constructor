@@ -1,4 +1,5 @@
 import {
+  Bug,
   Check,
   Copy,
   Download,
@@ -17,6 +18,7 @@ interface HeaderBarProps {
   ready: boolean;
   apiOnline: boolean | null;
   publishing: boolean;
+  devModeOpen: boolean;
   activeLkgVersion: number | null;
   projects: Project[];
   activeProjectId: string | null;
@@ -27,6 +29,7 @@ interface HeaderBarProps {
   onOpenNewProject: () => void;
   onOpenImport: () => void;
   onOpenGuide: () => void;
+  onToggleDevMode: () => void;
   onPublish: () => void;
   onCopyScript: () => void;
   onDownloadHtml: () => void;
@@ -36,6 +39,7 @@ export function HeaderBar({
   ready,
   apiOnline,
   publishing,
+  devModeOpen,
   activeLkgVersion,
   projects,
   activeProjectId,
@@ -46,6 +50,7 @@ export function HeaderBar({
   onOpenNewProject,
   onOpenImport,
   onOpenGuide,
+  onToggleDevMode,
   onPublish,
   onCopyScript,
   onDownloadHtml,
@@ -148,6 +153,20 @@ export function HeaderBar({
         >
           <HelpCircle className="h-3.5 w-3.5 text-indigo-400" />
           Справка
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleDevMode}
+          title="Dev Mode: логи API-вызовов, таблицы БД и Docker-ссылки"
+          className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium ${
+            devModeOpen
+              ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
+              : 'border-slate-700 bg-slate-800 text-slate-200 hover:border-amber-500/40 hover:bg-slate-700'
+          }`}
+        >
+          <Bug className="h-3.5 w-3.5 text-amber-400" />
+          Dev Mode
         </button>
 
         <button

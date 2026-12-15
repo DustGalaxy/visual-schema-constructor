@@ -1,5 +1,6 @@
 import { Code2, SlidersHorizontal } from 'lucide-react';
 import { useState } from 'react';
+import { DevModeDrawer } from './components/DevModeDrawer';
 import { HeaderBar } from './components/HeaderBar';
 import { ImportJsonLdDialog } from './components/ImportJsonLdDialog';
 import { JsonDslEditor } from './components/JsonDslEditor';
@@ -21,6 +22,7 @@ export function App() {
   const [importOpen, setImportOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [devModeOpen, setDevModeOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [outputCollapsed, setOutputCollapsed] = useState(false);
   const [outputTab, setOutputTab] = useState<PreviewTab>('jsonld');
@@ -139,10 +141,12 @@ export function App() {
         baseHost={state.baseHost}
         compileOutcome={state.compileOutcome}
         copied={copied}
+        devModeOpen={devModeOpen}
         onSelectProject={handleSelectProject}
         onOpenNewProject={() => setNewProjectOpen(true)}
         onOpenImport={() => setImportOpen(true)}
         onOpenGuide={() => setGuideOpen(true)}
+        onToggleDevMode={() => setDevModeOpen((v) => !v)}
         onPublish={handlePublish}
         onCopyScript={handleCopyScript}
         onDownloadHtml={handleDownloadHtml}
@@ -317,6 +321,12 @@ export function App() {
         error={apiSync.error}
         onClose={() => setNewProjectOpen(false)}
         onCreate={handleCreateProject}
+      />
+
+      <DevModeDrawer
+        open={devModeOpen}
+        apiOnline={apiSync.apiOnline}
+        onClose={() => setDevModeOpen(false)}
       />
     </div>
   );

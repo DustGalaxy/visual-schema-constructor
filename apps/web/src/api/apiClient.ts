@@ -252,3 +252,69 @@ export function rollbackEntity(
     body: JSON.stringify({ snapshot_id: snapshotId }),
   });
 }
+
+export interface HttpTraceEntry {
+  id: number;
+  timestamp: string;
+  method: string;
+  path: string;
+  status: number;
+  duration_ms: number;
+  source: string;
+  host_header: string | null;
+  request_preview: string;
+  response_preview: string;
+}
+
+export interface DevSnapshotSummary {
+  id: string;
+  project_id: string;
+  entity_id: string;
+  source_id: string;
+  version: number;
+  sha256: string;
+  gate_status: string;
+  is_lkg: boolean;
+  created_at: string;
+}
+
+export interface DevDiscoveryRow {
+  project_id: string;
+  discovery: {
+    site_url: string;
+    wp_version: string;
+    env_type: string;
+    post_types: Array<{ slug: string; label: string; has_archive: boolean }>;
+    taxonomies: Array<{ slug: string; label: string; object_types: string[] }>;
+    fields: Array<{ key: string; label: string; source: string; value_type: string }>;
+    updated_at: string;
+  };
+}
+
+export interface DevDbOverview {
+  storage_engine: string;
+  counts: {
+    projects: number;
+    templates: number;
+    entities: number;
+    snapshots: number;
+    discoveries: number;
+  };
+  projects: Project[];
+  templates: TemplateRecord[];
+  entities: UrlEntity[];
+  snapshots: DevSnapshotSummary[];
+  discoveries: DevDiscoveryRow[];
+}
+
+export function getDevTraces(): Promise<{ traces: HttpTraceEntry[] }> {
+  return request<{ traces: HttpTraceEntry[] }>('/api/v1/dev/traces');
+}
+
+export function clearDevTraces(): Promise<{ cleared: boolean }> {
+  return request<{ cleared: boolean }>('/api/v1/dev/traces', { method: 'DELETE' });
+}
+
+export function getDevDb(): Promise<DevDbOverview> {
+  return request<DevDbOverview>('/api/v1/dev/db');
+}

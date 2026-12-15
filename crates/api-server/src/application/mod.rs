@@ -251,6 +251,46 @@ pub struct ConnectorSnapshotsResponse {
     pub items: Vec<ConnectorSnapshotPullItem>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct DevDbCounts {
+    pub projects: usize,
+    pub templates: usize,
+    pub entities: usize,
+    pub snapshots: usize,
+    pub discoveries: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DevSnapshotSummary {
+    pub id: SnapshotId,
+    pub project_id: ProjectId,
+    pub entity_id: EntityId,
+    pub source_id: String,
+    pub version: i32,
+    pub sha256: String,
+    pub gate_status: GateStatus,
+    pub is_lkg: bool,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DevDiscoveryRow {
+    pub project_id: ProjectId,
+    pub discovery: ConnectorDiscovery,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DevDbOverview {
+    pub storage_engine: String,
+    pub counts: DevDbCounts,
+    pub projects: Vec<Project>,
+    pub templates: Vec<TemplateRecord>,
+    pub entities: Vec<UrlEntity>,
+    pub snapshots: Vec<DevSnapshotSummary>,
+    pub discoveries: Vec<DevDiscoveryRow>,
+}
+
 pub struct AppService<S: WorkspaceStore> {
     store: S,
     vocab: SchemaVocab,
@@ -837,6 +877,66 @@ impl<S: WorkspaceStore> AppService<S> {
             }
         }
         Ok(ConnectorSnapshotsResponse { items })
+    }
+
+    pub async fn dev_db_overview(&self, storage_engine: &str) -> Result<DevDbOverview, AppError> {
+        let projects = self.store.list_projects().await?;
+        let mut templates = Vec::new();
+        let mut entities = Vec::new();
+        let mut snapshots = Vec::new();
+        let mut discoveries = Vec::new();
+
+        for project in &projects {
+            let mut proj_tpls = self.store.list_templates(project.id).await?;
+            templates.append(&mut proj_tpls);
+
+            if let Some(discovery) = self.store.get_discovery(project.id).await? {
+                discoveries.push(DevDiscoveryRow {
+                    project_id: project.id,
+                    discovery,
+                });
+            }
+
+            let mut proj_entities = self.store.list_entities(project.id).await?;
+            for entity in &proj_entities {
+                let lkg_id = self.store.get_lkg_snapshot(entity.id).await?.map(|s| s.id);
+                let entity_snaps = self.store.list_snapshots(entity.id).await?;
+                for snap in entity_snaps {
+                    snapshots.push(DevSnapshotSummary {
+                        id: snap.id,
+                        project_id: snap.project_id,
+                        entity_id: snap.entity_id,
+                        source_id: entity.source_id.clone(),
+                        version: snap.version,
+                        sha256: snap.sha256,
+                        gate_status: snap.gate_status,
+                        is_lkg: lkg_id == Some(snap.id),
+                        created_at: snap.created_at,
+                    });
+                }
+            }
+            entities.append(&mut proj_entities);
+        }
+
+        snapshots.sort_by_key(|s| std::cmp::Reverse(s.created_at));
+        let total_snapshots = snapshots.len();
+        snapshots.truncate(50);
+
+        Ok(DevDbOverview {
+            storage_engine: storage_engine.to_string(),
+            counts: DevDbCounts {
+                projects: projects.len(),
+                templates: templates.len(),
+                entities: entities.len(),
+                snapshots: total_snapshots,
+                discoveries: discoveries.len(),
+            },
+            projects,
+            templates,
+            entities,
+            snapshots,
+            discoveries,
+        })
     }
 }
 

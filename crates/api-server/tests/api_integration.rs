@@ -604,3 +604,51 @@ async fn test_wordpress_connector_auth_staging_guard_discovery_ingest_and_pull()
     assert_eq!(pull_res["items"].as_array().unwrap().len(), 1);
     assert_eq!(pull_res["items"][0]["version"], 1);
 }
+
+#[tokio::test]
+async fn test_dev_mode_traces_and_db_overview() {
+    let service = Arc::new(AppService::new(InMemoryStore::default()).unwrap());
+    let app = build_router(service);
+
+    let (status, _) = send_json(
+        &app,
+        "POST",
+        "/api/v1/projects",
+        Some(json!({
+            "name": "Dev Trace Project",
+            "allowed_host": "dev.example.com",
+            "connector_type": "wordpress"
+        })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED);
+
+    let (status, db_res) = send_json(&app, "GET", "/api/v1/dev/db", None)
+        .await
+        .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(db_res["storage_engine"], "in_memory");
+    assert_eq!(db_res["counts"]["projects"], 1);
+
+    let (status, traces_res) = send_json(&app, "GET", "/api/v1/dev/traces", None)
+        .await
+        .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    let traces = traces_res["traces"].as_array().unwrap();
+    assert_eq!(traces.len(), 1);
+    assert_eq!(traces[0]["method"], "POST");
+    assert_eq!(traces[0]["path"], "/api/v1/projects");
+    assert_eq!(traces[0]["status"], 201);
+
+    let (status, _) = send_json(&app, "DELETE", "/api/v1/dev/traces", None)
+        .await
+        .unwrap();
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, traces_after) = send_json(&app, "GET", "/api/v1/dev/traces", None)
+        .await
+        .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(traces_after["traces"].as_array().unwrap().len(), 0);
+}
