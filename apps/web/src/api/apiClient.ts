@@ -70,10 +70,19 @@ export interface SnapshotListResponse {
   snapshots: SnapshotRecord[];
 }
 
+export interface WebhookDeliveryResult {
+  attempted: boolean;
+  ok: boolean;
+  status: number | null;
+  target_url: string | null;
+  error: string | null;
+}
+
 export type PublishResponse =
   | {
       outcome: 'published';
       snapshot: SnapshotRecord;
+      webhook_delivery?: WebhookDeliveryResult | null;
     }
   | {
       outcome: 'blocked_keep_lkg';

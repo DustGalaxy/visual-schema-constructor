@@ -63,6 +63,8 @@ fn map_project_row(row: &PgRow) -> Result<Project, AppError> {
     let api_key_hash: String = row.try_get("api_key_hash").map_err(db_err)?;
     let hmac_bytes: Vec<u8> = row.try_get("hmac_secret_enc").map_err(db_err)?;
     let conn_raw: String = row.try_get("connector_type").map_err(db_err)?;
+    let connector_webhook_url: Option<String> =
+        row.try_get("connector_webhook_url").map_err(db_err)?;
     let created_at: OffsetDateTime = row.try_get("created_at").map_err(db_err)?;
 
     let allowed_host = AllowedHost::try_new(host_raw)
@@ -90,6 +92,7 @@ fn map_project_row(row: &PgRow) -> Result<Project, AppError> {
         api_key_hash,
         hmac_secret,
         connector_type,
+        connector_webhook_url,
         created_at,
     })
 }
@@ -130,9 +133,9 @@ impl WorkspaceStore for PgStore {
                 .collect();
             let row = sqlx::query(
                 r#"
-                INSERT INTO projects (id, name, allowed_host, locales, default_locale, api_key_hash, hmac_secret_enc, connector_type, created_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-                RETURNING id, name, allowed_host, locales, default_locale, api_key_hash, hmac_secret_enc, connector_type, created_at
+                INSERT INTO projects (id, name, allowed_host, locales, default_locale, api_key_hash, hmac_secret_enc, connector_type, connector_webhook_url, created_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                RETURNING id, name, allowed_host, locales, default_locale, api_key_hash, hmac_secret_enc, connector_type, connector_webhook_url, created_at
                 "#,
             )
             .bind(project.id.0)
@@ -143,6 +146,7 @@ impl WorkspaceStore for PgStore {
             .bind(&project.api_key_hash)
             .bind(project.hmac_secret.as_bytes())
             .bind(project.connector_type.as_str())
+            .bind(&project.connector_webhook_url)
             .bind(project.created_at)
             .fetch_one(&self.pool)
             .await
@@ -155,7 +159,7 @@ impl WorkspaceStore for PgStore {
     fn list_projects(&self) -> BoxFuture<'_, Result<Vec<Project>, AppError>> {
         Box::pin(async move {
             let rows = sqlx::query(
-                "SELECT id, name, allowed_host, locales, default_locale, api_key_hash, hmac_secret_enc, connector_type, created_at FROM projects ORDER BY created_at DESC",
+                "SELECT id, name, allowed_host, locales, default_locale, api_key_hash, hmac_secret_enc, connector_type, connector_webhook_url, created_at FROM projects ORDER BY created_at DESC",
             )
             .fetch_all(&self.pool)
             .await
@@ -168,7 +172,7 @@ impl WorkspaceStore for PgStore {
     fn get_project(&self, id: ProjectId) -> BoxFuture<'_, Result<Option<Project>, AppError>> {
         Box::pin(async move {
             let row = sqlx::query(
-                "SELECT id, name, allowed_host, locales, default_locale, api_key_hash, hmac_secret_enc, connector_type, created_at FROM projects WHERE id = $1",
+                "SELECT id, name, allowed_host, locales, default_locale, api_key_hash, hmac_secret_enc, connector_type, connector_webhook_url, created_at FROM projects WHERE id = $1",
             )
             .bind(id.0)
             .fetch_optional(&self.pool)
@@ -664,6 +668,29 @@ impl WorkspaceStore for PgStore {
                     .map_err(|e| AppError::Storage(e.to_string()))
             })
             .transpose()
+        })
+    }
+
+    fn set_connector_webhook_url(
+        &self,
+        project_id: ProjectId,
+        url: Option<String>,
+    ) -> BoxFuture<'_, Result<(), AppError>> {
+        Box::pin(async move {
+            sqlx::query(
+                r#"
+                UPDATE projects
+                SET connector_webhook_url = $2, updated_at = now()
+                WHERE id = $1
+                "#,
+            )
+            .bind(project_id.0)
+            .bind(url)
+            .execute(&self.pool)
+            .await
+            .map_err(db_err)?;
+
+            Ok(())
         })
     }
 }

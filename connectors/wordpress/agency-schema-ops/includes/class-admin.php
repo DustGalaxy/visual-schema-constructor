@@ -108,6 +108,42 @@ final class ASO_Admin
                     }
                     $notice = sprintf('Синхронизировано LKG-снапшотов: %d.', $count);
                 }
+            } elseif ($action === 'sync_all_posts') {
+                check_admin_referer('aso_sync_all_posts');
+                $items = $this->collector->collect_all_public_payloads();
+                $res = $this->client->ingest_items($items);
+                if (is_wp_error($res)) {
+                    $notice = 'Ошибка массовой синхронизации: ' . $res->get_error_message();
+                    $notice_type = 'error';
+                } else {
+                    $url_by_source = [];
+                    foreach ($items as $it) {
+                        if (isset($it['source_id'], $it['canonical_url'])) {
+                            $url_by_source[(string) $it['source_id']] = (string) $it['canonical_url'];
+                        }
+                    }
+                    $results = isset($res['results']) && is_array($res['results']) ? $res['results'] : [];
+                    $saved = 0;
+                    foreach ($results as $item) {
+                        if (!is_array($item)) {
+                            continue;
+                        }
+                        $source_id = (string) ($item['source_id'] ?? '');
+                        $script = (string) ($item['rendered_script'] ?? '');
+                        $sha = (string) ($item['sha256'] ?? '');
+                        if ($source_id !== '' && $script !== '' && $sha !== '') {
+                            $this->storage->upsert(
+                                $source_id,
+                                $url_by_source[$source_id] ?? home_url('/'),
+                                (int) ($item['version'] ?? 1),
+                                $sha,
+                                $script
+                            );
+                            $saved++;
+                        }
+                    }
+                    $notice = sprintf('Отправлено записей: %d, сохранено снапшотов в WP: %d.', count($items), $saved);
+                }
             }
         }
 
@@ -195,6 +231,12 @@ final class ASO_Admin
                     <?php wp_nonce_field('aso_pull_snapshots'); ?>
                     <input type="hidden" name="aso_action" value="pull_snapshots" />
                     <?php submit_button('Синхронизировать снапшоты (Pull LKG)', 'secondary', 'submit', false); ?>
+                </form>
+
+                <form method="post">
+                    <?php wp_nonce_field('aso_sync_all_posts'); ?>
+                    <input type="hidden" name="aso_action" value="sync_all_posts" />
+                    <?php submit_button('Синхронизировать все записи (Push to API)', 'secondary', 'submit', false); ?>
                 </form>
             </div>
 

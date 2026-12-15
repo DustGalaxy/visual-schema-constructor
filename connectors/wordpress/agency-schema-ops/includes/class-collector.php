@@ -96,10 +96,66 @@ final class ASO_Collector
             'env_type' => function_exists('wp_get_environment_type')
                 ? (string) wp_get_environment_type()
                 : 'production',
+            'webhook_url' => rest_url('schema-ops/v1/webhook'),
             'post_types' => $post_types,
             'taxonomies' => $taxonomies,
             'fields' => $fields,
         ];
+    }
+
+    /**
+     * Collects public fields for the blog posts front page when no static page is set.
+     *
+     * @return array<string, mixed>
+     */
+    public function collect_front_page_payload(): array
+    {
+        $home = home_url('/');
+        return [
+            'source_id' => 'wp:front_page',
+            'canonical_url' => $home,
+            'entity_type' => 'front_page',
+            'locale' => $this->normalize_locale(get_locale()),
+            'is_paginated' => false,
+            'fields' => [
+                'site.url' => $home,
+                'page.url' => $home,
+                'wp.post_title' => (string) get_bloginfo('name'),
+                'wp.post_excerpt' => (string) get_bloginfo('description'),
+            ],
+        ];
+    }
+
+    /**
+     * Collects all published viewable posts/pages/products (plus front page) for bulk sync.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function collect_all_public_payloads(int $limit = 100): array
+    {
+        $items = [];
+        if (get_option('show_on_front') !== 'page') {
+            $items[] = $this->collect_front_page_payload();
+        }
+
+        $public_types = get_post_types(['public' => true], 'names');
+        unset($public_types['attachment']);
+        if (!empty($public_types)) {
+            $posts = get_posts([
+                'post_type' => array_values($public_types),
+                'post_status' => 'publish',
+                'numberposts' => $limit,
+                'orderby' => 'ID',
+                'order' => 'ASC',
+            ]);
+            foreach ($posts as $post) {
+                if ($post instanceof WP_Post && is_post_type_viewable($post->post_type)) {
+                    $items[] = $this->collect_post_payload($post);
+                }
+            }
+        }
+
+        return $items;
     }
 
     /**

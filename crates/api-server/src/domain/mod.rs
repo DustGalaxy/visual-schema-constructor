@@ -59,6 +59,8 @@ pub struct Project {
     #[serde(skip_serializing)]
     pub hmac_secret: String,
     pub connector_type: ConnectorType,
+    #[serde(default)]
+    pub connector_webhook_url: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
 }
@@ -182,6 +184,8 @@ pub struct ConnectorDiscovery {
     pub site_url: String,
     pub wp_version: String,
     pub env_type: String,
+    #[serde(default)]
+    pub webhook_url: Option<String>,
     #[serde(default)]
     pub post_types: Vec<DiscoveredPostType>,
     #[serde(default)]

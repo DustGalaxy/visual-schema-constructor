@@ -42,6 +42,12 @@ export interface LoadedProjectState {
   variables: Record<string, unknown> | null;
 }
 
+function extractEntityType(matchRule?: string): string {
+  if (!matchRule) return 'page';
+  const m = matchRule.match(/post_type\s*=\s*([a-zA-Z0-9_-]+)/);
+  return m?.[1] || 'page';
+}
+
 function dedupeTemplates(records: TemplateRecord[]): TemplateEntry[] {
   const byName = new Map<string, TemplateRecord>();
   for (const rec of records) {
@@ -75,6 +81,7 @@ export function useApiSync() {
   const [credentials, setCredentials] = useState<{ apiKey: string; hmacSecret: string } | null>(
     null,
   );
+  const [entities, setEntities] = useState<UrlEntity[]>([]);
   const [entity, setEntity] = useState<UrlEntity | null>(null);
   const [snapshots, setSnapshots] = useState<SnapshotRecord[]>([]);
   const [activeLkgSnapshotId, setActiveLkgSnapshotId] = useState<string | null>(null);
@@ -141,6 +148,7 @@ export function useApiSync() {
         setProject(target);
         setCredentials(null);
         setLastPublish(null);
+        setEntities(entityList);
 
         const firstEntity = entityList[0] ?? null;
         setEntity(firstEntity);
@@ -258,6 +266,7 @@ export function useApiSync() {
         setProjects((prev) => [created.project, ...prev]);
         setProject(created.project);
         setCredentials({ apiKey: created.api_key, hmacSecret: created.hmac_secret });
+        setEntities([savedEntity]);
         setEntity(savedEntity);
         setSnapshots([]);
         setActiveLkgSnapshotId(null);
@@ -315,10 +324,11 @@ export function useApiSync() {
         });
 
         templatePriorityRef.current += 1;
+        const resolvedEntityType = entity?.entity_type ?? extractEntityType(params.matchRule);
         await createTemplate(targetProject.id, {
           name: params.presetName,
           match_rules: {
-            entity_type: 'page',
+            entity_type: resolvedEntityType,
             ...(params.matchRule ? { rule: params.matchRule } : {}),
           },
           priority: templatePriorityRef.current,
@@ -326,23 +336,26 @@ export function useApiSync() {
         });
 
         const rawPageUrl =
-          typeof params.variables['page.url'] === 'string' && params.variables['page.url'].trim()
+          entity?.canonical_url ||
+          (typeof params.variables['page.url'] === 'string' && params.variables['page.url'].trim()
             ? params.variables['page.url'].trim()
-            : '/';
+            : '/');
         const canonicalUrl =
           rawPageUrl.startsWith('http://') || rawPageUrl.startsWith('https://')
             ? rawPageUrl
             : `https://${targetProject.allowed_host}${rawPageUrl.startsWith('/') ? '' : '/'}${rawPageUrl}`;
 
         const savedEntity = await upsertEntity(targetProject.id, {
-          source_id: 'wp:post:101',
+          source_id: entity?.source_id ?? 'wp:post:101',
           canonical_url: canonicalUrl,
-          entity_type: 'page',
+          entity_type: resolvedEntityType,
           locale: targetProject.default_locale,
           is_paginated: params.isPaginated,
           variables_mirror: params.variables,
         });
         setEntity(savedEntity);
+        const updatedEntities = await listEntities(targetProject.id);
+        setEntities(updatedEntities);
 
         await upsertOverride(targetProject.id, savedEntity.id, {
           override_ir: params.overrideDoc,
@@ -361,7 +374,20 @@ export function useApiSync() {
         setBusy(false);
       }
     },
-    [project, refreshSnapshotsAndDiff],
+    [entity, project, refreshSnapshotsAndDiff],
+  );
+
+  const selectEntity = useCallback(
+    async (entityId: string): Promise<UrlEntity | null> => {
+      if (!project) return null;
+      const target = entities.find((e) => e.id === entityId) ?? null;
+      if (!target) return null;
+      setEntity(target);
+      setLastPublish(null);
+      await refreshSnapshotsAndDiff(project.id, target.id);
+      return target;
+    },
+    [entities, project, refreshSnapshotsAndDiff],
   );
 
   const loadDiff = useCallback(
@@ -406,6 +432,7 @@ export function useApiSync() {
     projects,
     project,
     credentials,
+    entities,
     entity,
     snapshots,
     activeLkgSnapshotId,
@@ -414,6 +441,7 @@ export function useApiSync() {
     diff,
     refreshHealth,
     loadProject,
+    selectEntity,
     createProjectFromBlueprint,
     createNewProject,
     publishWorkspace,

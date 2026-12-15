@@ -16,6 +16,7 @@ import type {
   PublishResponse,
   SnapshotDiff,
   SnapshotRecord,
+  UrlEntity,
 } from '../api/apiClient';
 
 interface ReleasesPanelProps {
@@ -24,12 +25,15 @@ interface ReleasesPanelProps {
   error: string | null;
   project: Project | null;
   credentials: { apiKey: string; hmacSecret: string } | null;
+  entities: UrlEntity[];
+  activeEntityId: string | null;
   snapshots: SnapshotRecord[];
   activeLkgSnapshotId: string | null;
   lastPublish: PublishResponse | null;
   diff: SnapshotDiff | null;
   defaultHost: string;
   onRefreshHealth: () => void;
+  onSelectEntity: (entityId: string) => void;
   onPublish: () => void;
   onCreateProject: (name: string, allowedHost: string) => void;
   onLoadDiff: (fromVersion: number, toVersion: number) => void;
@@ -42,12 +46,15 @@ export function ReleasesPanel({
   error,
   project,
   credentials,
+  entities,
+  activeEntityId,
   snapshots,
   activeLkgSnapshotId,
   lastPublish,
   diff,
   defaultHost,
   onRefreshHealth,
+  onSelectEntity,
   onPublish,
   onCreateProject,
   onLoadDiff,
@@ -129,6 +136,30 @@ export function ReleasesPanel({
         </div>
       )}
 
+      {/* Entity / Page selector */}
+      {entities.length > 0 && (
+        <label className="block space-y-1">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            Страница (WP / URL)
+          </span>
+          <select
+            value={activeEntityId ?? ''}
+            onChange={(e) => {
+              if (e.target.value) {
+                onSelectEntity(e.target.value);
+              }
+            }}
+            className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 font-mono text-[11px] text-slate-100 focus:border-indigo-500 focus:outline-none"
+          >
+            {entities.map((ent) => (
+              <option key={ent.id} value={ent.id}>
+                {ent.source_id} · {ent.canonical_url} [{ent.entity_type}]
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
       {error && (
         <div className="rounded-md border border-rose-500/30 bg-rose-500/15 p-2.5 text-[11px] text-rose-200">
           Ошибка API: {error}
@@ -137,14 +168,27 @@ export function ReleasesPanel({
 
       {/* Last Publish Outcome */}
       {lastPublish?.outcome === 'published' && (
-        <div className="flex items-center justify-between gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-2 text-emerald-200">
-          <span className="flex items-center gap-1.5 font-medium">
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-            Опубликовано v{lastPublish.snapshot.version} (LKG)
-          </span>
-          <span className="font-mono text-[10px] text-emerald-300/80">
-            sha256:{lastPublish.snapshot.sha256.slice(0, 8)}
-          </span>
+        <div className="space-y-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-2 text-emerald-200">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 font-medium">
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+              Опубликовано v{lastPublish.snapshot.version} (LKG)
+            </span>
+            <span className="font-mono text-[10px] text-emerald-300/80">
+              sha256:{lastPublish.snapshot.sha256.slice(0, 8)}
+            </span>
+          </div>
+          {lastPublish.webhook_delivery?.attempted && (
+            <div
+              className={`font-mono text-[10px] ${
+                lastPublish.webhook_delivery.ok ? 'text-emerald-300' : 'text-amber-300'
+              }`}
+            >
+              {lastPublish.webhook_delivery.ok
+                ? `Webhook → WP OK (${lastPublish.webhook_delivery.status ?? 200})`
+                : `Webhook ошибка: ${lastPublish.webhook_delivery.error ?? 'unknown'}`}
+            </div>
+          )}
         </div>
       )}
 

@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use schema_core::{
     compile_and_validate, AllowedHost, CompileOutcome, CoreError, Diagnostic, GateStatus,
@@ -13,10 +14,11 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::domain::{
-    verify_allowed_host, verify_api_key, verify_hmac_sha256, ConnectorDiscovery, ConnectorType,
-    DiffKind, DiffLine, DiscoveredField, DiscoveredPostType, DiscoveredTaxonomy, EntityId, Project,
-    ProjectGlobal, ProjectId, ProjectWithCredentials, SnapshotDiff, SnapshotId, SnapshotRecord,
-    TemplateId, TemplateRecord, UrlEntity, UrlOverride,
+    build_signed_webhook_payload, verify_allowed_host, verify_api_key, verify_hmac_sha256,
+    ConnectorDiscovery, ConnectorType, DiffKind, DiffLine, DiscoveredField, DiscoveredPostType,
+    DiscoveredTaxonomy, EntityId, Project, ProjectGlobal, ProjectId, ProjectWithCredentials,
+    SignedWebhookPayload, SnapshotDiff, SnapshotId, SnapshotRecord, TemplateId, TemplateRecord,
+    UrlEntity, UrlOverride, WebhookSnapshotItem,
 };
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -120,6 +122,49 @@ pub trait WorkspaceStore: Send + Sync {
         &self,
         project_id: ProjectId,
     ) -> BoxFuture<'_, Result<Option<ConnectorDiscovery>, AppError>>;
+    fn set_connector_webhook_url(
+        &self,
+        project_id: ProjectId,
+        url: Option<String>,
+    ) -> BoxFuture<'_, Result<(), AppError>>;
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WebhookDeliveryResult {
+    pub attempted: bool,
+    pub ok: bool,
+    pub status: Option<u16>,
+    pub target_url: Option<String>,
+    pub error: Option<String>,
+}
+
+pub trait WebhookDispatcher: Send + Sync {
+    fn dispatch<'a>(
+        &'a self,
+        url: &'a str,
+        payload: SignedWebhookPayload,
+    ) -> BoxFuture<'a, WebhookDeliveryResult>;
+}
+
+#[derive(Default)]
+pub struct NoopWebhookDispatcher;
+
+impl WebhookDispatcher for NoopWebhookDispatcher {
+    fn dispatch<'a>(
+        &'a self,
+        url: &'a str,
+        _payload: SignedWebhookPayload,
+    ) -> BoxFuture<'a, WebhookDeliveryResult> {
+        Box::pin(async move {
+            WebhookDeliveryResult {
+                attempted: false,
+                ok: false,
+                status: None,
+                target_url: Some(url.to_string()),
+                error: None,
+            }
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -173,6 +218,8 @@ pub struct UpsertOverrideInput {
 pub enum PublishResponse {
     Published {
         snapshot: SnapshotRecord,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        webhook_delivery: Option<WebhookDeliveryResult>,
     },
     BlockedKeepLkg {
         active_lkg_version: Option<i32>,
@@ -192,6 +239,8 @@ pub struct ConnectorDiscoveryInput {
     pub site_url: String,
     pub wp_version: String,
     pub env_type: String,
+    #[serde(default)]
+    pub webhook_url: Option<String>,
     #[serde(default)]
     pub post_types: Vec<DiscoveredPostType>,
     #[serde(default)]
@@ -295,16 +344,25 @@ pub struct AppService<S: WorkspaceStore> {
     store: S,
     vocab: SchemaVocab,
     rules: RuleSet,
+    dispatcher: Arc<dyn WebhookDispatcher>,
 }
 
 impl<S: WorkspaceStore> AppService<S> {
     pub fn new(store: S) -> Result<Self, AppError> {
+        Self::with_dispatcher(store, Arc::new(NoopWebhookDispatcher))
+    }
+
+    pub fn with_dispatcher(
+        store: S,
+        dispatcher: Arc<dyn WebhookDispatcher>,
+    ) -> Result<Self, AppError> {
         let vocab = SchemaVocab::minimal_builtin();
         let rules = RuleSet::mvp_default()?;
         Ok(Self {
             store,
             vocab,
             rules,
+            dispatcher,
         })
     }
 
@@ -357,6 +415,7 @@ impl<S: WorkspaceStore> AppService<S> {
             api_key_hash,
             hmac_secret: hmac_secret.clone(),
             connector_type: input.connector_type.unwrap_or(ConnectorType::Manual),
+            connector_webhook_url: None,
             created_at: OffsetDateTime::now_utc(),
         };
 
@@ -570,8 +629,8 @@ impl<S: WorkspaceStore> AppService<S> {
             .as_ref()
             .map(|g| g.variables.clone())
             .unwrap_or_default();
-        for (k, v) in entity.variables_mirror {
-            merged_vars.insert(k, v);
+        for (k, v) in &entity.variables_mirror {
+            merged_vars.insert(k.clone(), v.clone());
         }
 
         let layers = RawLayers {
@@ -579,7 +638,7 @@ impl<S: WorkspaceStore> AppService<S> {
             template: matched_template.map(|t| t.graph_ir),
             override_doc: override_rec.map(|o| o.override_ir),
             variables: merged_vars,
-            base_host: Some(project.allowed_host),
+            base_host: Some(project.allowed_host.clone()),
             is_paginated: entity.is_paginated,
             previous_price,
         };
@@ -604,7 +663,11 @@ impl<S: WorkspaceStore> AppService<S> {
                 };
 
                 let saved = self.store.save_snapshot(record, true).await?;
-                Ok(PublishResponse::Published { snapshot: saved })
+                let delivery = self.push_snapshot_webhook(&project, &entity, &saved).await;
+                Ok(PublishResponse::Published {
+                    snapshot: saved,
+                    webhook_delivery: Some(delivery),
+                })
             }
             CompileOutcome::Blocked {
                 compiled_jsonld,
@@ -717,7 +780,57 @@ impl<S: WorkspaceStore> AppService<S> {
         }
 
         self.store.set_lkg_pointer(entity_id, snapshot_id).await?;
+        if let Some(project) = self.store.get_project(project_id).await? {
+            let _ = self.push_snapshot_webhook(&project, &entity, &snap).await;
+        }
         Ok(snap)
+    }
+
+    async fn push_snapshot_webhook(
+        &self,
+        project: &Project,
+        entity: &UrlEntity,
+        snapshot: &SnapshotRecord,
+    ) -> WebhookDeliveryResult {
+        let Some(url) = project.connector_webhook_url.as_deref() else {
+            return WebhookDeliveryResult {
+                attempted: false,
+                ok: false,
+                status: None,
+                target_url: None,
+                error: None,
+            };
+        };
+
+        let now_ts = OffsetDateTime::now_utc().unix_timestamp();
+        let item = WebhookSnapshotItem {
+            source_id: entity.source_id.clone(),
+            canonical_url: entity.canonical_url.clone(),
+            version: snapshot.version,
+            sha256: snapshot.sha256.clone(),
+            rendered_script: snapshot.rendered_script.clone(),
+        };
+
+        let signed = match build_signed_webhook_payload(
+            &project.hmac_secret,
+            now_ts,
+            "snapshot.upsert",
+            project.id,
+            vec![item],
+        ) {
+            Ok(p) => p,
+            Err(err) => {
+                return WebhookDeliveryResult {
+                    attempted: true,
+                    ok: false,
+                    status: None,
+                    target_url: Some(url.to_string()),
+                    error: Some(err),
+                };
+            }
+        };
+
+        self.dispatcher.dispatch(url, signed).await
     }
 
     pub async fn authenticate_connector(
@@ -768,10 +881,22 @@ impl<S: WorkspaceStore> AppService<S> {
             .await?
             .ok_or_else(|| AppError::NotFound(format!("project {}", project_id.0)))?;
 
+        let webhook_url = input
+            .webhook_url
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty());
+
+        if let Some(ref url) = webhook_url {
+            self.store
+                .set_connector_webhook_url(project_id, Some(url.clone()))
+                .await?;
+        }
+
         let discovery = ConnectorDiscovery {
             site_url: input.site_url.trim().to_string(),
             wp_version: input.wp_version.trim().to_string(),
             env_type: input.env_type.trim().to_string(),
+            webhook_url,
             post_types: input.post_types,
             taxonomies: input.taxonomies,
             fields: input.fields,
@@ -817,7 +942,7 @@ impl<S: WorkspaceStore> AppService<S> {
                 .await?;
 
             match self.publish_entity(project_id, entity.id).await? {
-                PublishResponse::Published { snapshot } => {
+                PublishResponse::Published { snapshot, .. } => {
                     results.push(ConnectorIngestItemResult {
                         source_id,
                         entity_id: entity.id,

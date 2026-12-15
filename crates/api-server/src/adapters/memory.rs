@@ -270,4 +270,18 @@ impl WorkspaceStore for InMemoryStore {
             Ok(state.discoveries.get(&project_id).cloned())
         })
     }
+
+    fn set_connector_webhook_url(
+        &self,
+        project_id: ProjectId,
+        url: Option<String>,
+    ) -> BoxFuture<'_, Result<(), AppError>> {
+        Box::pin(async move {
+            let mut state = self.inner.write().await;
+            if let Some(proj) = state.projects.get_mut(&project_id) {
+                proj.connector_webhook_url = url;
+            }
+            Ok(())
+        })
+    }
 }

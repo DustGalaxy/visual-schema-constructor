@@ -1,5 +1,5 @@
 import { Code2, SlidersHorizontal } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DevModeDrawer } from './components/DevModeDrawer';
 import { HeaderBar } from './components/HeaderBar';
 import { ImportJsonLdDialog } from './components/ImportJsonLdDialog';
@@ -53,16 +53,33 @@ export function App() {
     });
   };
 
-  const handleSelectProject = async (projectId: string) => {
-    const loaded = await apiSync.loadProject(projectId);
-    if (loaded) {
-      actions.loadProjectWorkspace({
-        baseHost: loaded.project.allowed_host,
-        globalDoc: loaded.globalDoc,
-        templates: loaded.templates,
-        overrideDoc: loaded.overrideDoc,
-        variables: loaded.variables,
-      });
+  const handleSelectProject = useCallback(
+    async (projectId: string) => {
+      const loaded = await apiSync.loadProject(projectId);
+      if (loaded) {
+        actions.loadProjectWorkspace({
+          baseHost: loaded.project.allowed_host,
+          globalDoc: loaded.globalDoc,
+          templates: loaded.templates,
+          overrideDoc: loaded.overrideDoc,
+          variables: loaded.variables,
+        });
+      }
+    },
+    [actions, apiSync],
+  );
+
+  const hydratedInitialRef = useRef(false);
+  useEffect(() => {
+    if (hydratedInitialRef.current || apiSync.projects.length === 0) return;
+    hydratedInitialRef.current = true;
+    void handleSelectProject(apiSync.projects[0].id);
+  }, [apiSync.projects, handleSelectProject]);
+
+  const handleSelectEntity = async (entityId: string) => {
+    const selected = await apiSync.selectEntity(entityId);
+    if (selected?.variables_mirror && Object.keys(selected.variables_mirror).length > 0) {
+      actions.setVariablesText(JSON.stringify(selected.variables_mirror, null, 2));
     }
   };
 
@@ -283,12 +300,15 @@ export function App() {
               error={apiSync.error}
               project={apiSync.project}
               credentials={apiSync.credentials}
+              entities={apiSync.entities}
+              activeEntityId={apiSync.entity?.id ?? null}
               snapshots={apiSync.snapshots}
               activeLkgSnapshotId={apiSync.activeLkgSnapshotId}
               lastPublish={apiSync.lastPublish}
               diff={apiSync.diff}
               defaultHost={state.baseHost}
               onRefreshHealth={apiSync.refreshHealth}
+              onSelectEntity={handleSelectEntity}
               onPublish={handlePublish}
               onCreateProject={apiSync.createNewProject}
               onLoadDiff={apiSync.loadDiff}

@@ -101,6 +101,7 @@ fn extract_connector_auth(headers: &HeaderMap) -> Result<ConnectorAuthHeaders, A
 pub struct RouterConfig {
     pub dev_mode: bool,
     pub storage_engine: String,
+    pub trace_store: Option<DevTraceStore>,
 }
 
 impl Default for RouterConfig {
@@ -108,6 +109,7 @@ impl Default for RouterConfig {
         Self {
             dev_mode: true,
             storage_engine: "in_memory".to_string(),
+            trace_store: None,
         }
     }
 }
@@ -177,7 +179,9 @@ pub fn build_router_with_config<S: WorkspaceStore + 'static>(
         .with_state(service.clone());
 
     if config.dev_mode {
-        let trace_store = DevTraceStore::new(200);
+        let trace_store = config
+            .trace_store
+            .unwrap_or_else(|| DevTraceStore::new(200));
         let traces_router = Router::new()
             .route(
                 "/api/v1/dev/traces",

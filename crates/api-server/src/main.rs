@@ -3,11 +3,13 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use api_server::adapters::{
+    dev_trace::DevTraceStore,
     http::{self, RouterConfig},
     memory::InMemoryStore,
     postgres::PgStore,
+    webhook_push::HttpWebhookDispatcher,
 };
-use api_server::application::AppService;
+use api_server::application::{AppService, NoopWebhookDispatcher, WebhookDispatcher};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -16,6 +18,14 @@ async fn main() -> ExitCode {
         env::var("DEV_MODE").as_deref(),
         Ok("0") | Ok("false") | Ok("FALSE")
     );
+    let trace_store = dev_mode.then(|| DevTraceStore::new(200));
+    let dispatcher: Arc<dyn WebhookDispatcher> = if dev_mode {
+        Arc::new(HttpWebhookDispatcher::new(trace_store.clone()))
+    } else {
+        Arc::new(HttpWebhookDispatcher::new(None))
+    };
+    let _noop_guard = std::marker::PhantomData::<NoopWebhookDispatcher>;
+
     let listener = match tokio::net::TcpListener::bind(&bind_addr).await {
         Ok(l) => l,
         Err(e) => {
@@ -32,7 +42,7 @@ async fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        let service = match AppService::new(store) {
+        let service = match AppService::with_dispatcher(store, dispatcher) {
             Ok(s) => Arc::new(s),
             Err(e) => {
                 eprintln!("Failed to initialize AppService: {e}");
@@ -47,6 +57,7 @@ async fn main() -> ExitCode {
             RouterConfig {
                 dev_mode,
                 storage_engine: "postgresql".to_string(),
+                trace_store,
             },
         );
         if let Err(e) = axum::serve(listener, router).await {
@@ -54,7 +65,7 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     } else {
-        let service = match AppService::new(InMemoryStore::default()) {
+        let service = match AppService::with_dispatcher(InMemoryStore::default(), dispatcher) {
             Ok(s) => Arc::new(s),
             Err(e) => {
                 eprintln!("Failed to initialize AppService: {e}");
@@ -69,6 +80,7 @@ async fn main() -> ExitCode {
             RouterConfig {
                 dev_mode,
                 storage_engine: "in_memory".to_string(),
+                trace_store,
             },
         );
         if let Err(e) = axum::serve(listener, router).await {

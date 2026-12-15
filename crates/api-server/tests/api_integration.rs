@@ -652,3 +652,150 @@ async fn test_dev_mode_traces_and_db_overview() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(traces_after["traces"].as_array().unwrap().len(), 0);
 }
+
+#[tokio::test]
+async fn test_discovery_webhook_url_triggers_signed_push_on_publish() {
+    use api_server::adapters::webhook_push::HttpWebhookDispatcher;
+    use api_server::domain::verify_hmac_sha256;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let webhook_url = format!(
+        "http://127.0.0.1:{}/?rest_route=/schema-ops/v1/webhook",
+        addr.port()
+    );
+
+    let captured_task = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 8192];
+        let n = sock.read(&mut buf).await.unwrap();
+        let raw = String::from_utf8_lossy(&buf[..n]).to_string();
+        sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"status\":\"ok\"}")
+            .await
+            .unwrap();
+        raw
+    });
+
+    let dispatcher = Arc::new(HttpWebhookDispatcher::new(None));
+    let service =
+        Arc::new(AppService::with_dispatcher(InMemoryStore::default(), dispatcher).unwrap());
+    let app = build_router(service);
+
+    let (status, proj_res) = send_json(
+        &app,
+        "POST",
+        "/api/v1/projects",
+        Some(json!({
+            "name": "Webhook Push Test",
+            "allowed_host": "127.0.0.1",
+            "default_locale": "ru",
+            "connector_type": "wordpress"
+        })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED);
+    let project_id = proj_res["project"]["id"].as_str().unwrap().to_string();
+    let api_key = proj_res["api_key"].as_str().unwrap().to_string();
+    let hmac_secret = proj_res["hmac_secret"].as_str().unwrap().to_string();
+
+    let now_ts = OffsetDateTime::now_utc().unix_timestamp();
+    let (status, _) = send_connector_signed(
+        &app,
+        "POST",
+        &format!("/api/v1/connector/projects/{project_id}/discovery"),
+        ConnectorCreds {
+            api_key: &api_key,
+            hmac_secret: &hmac_secret,
+            host: "127.0.0.1",
+            timestamp: now_ts,
+        },
+        Some(json!({
+            "site_url": "http://127.0.0.1:8090/",
+            "wp_version": "6.7",
+            "env_type": "development",
+            "webhook_url": webhook_url,
+            "post_types": [],
+            "taxonomies": [],
+            "fields": []
+        })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = send_json(
+        &app,
+        "PUT",
+        &format!("/api/v1/projects/{project_id}/globals/ru"),
+        Some(json!({
+            "graph_ir": {
+                "ir_version": 1,
+                "nodes": [{
+                    "id": "node_org",
+                    "@id": "http://127.0.0.1/#organization",
+                    "@type": "Organization",
+                    "fields": { "name": "Demo", "url": "http://127.0.0.1/" }
+                }]
+            },
+            "variables": {}
+        })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, entity_res) = send_json(
+        &app,
+        "PUT",
+        &format!("/api/v1/projects/{project_id}/entities"),
+        Some(json!({
+            "source_id": "wp:post:1",
+            "canonical_url": "http://127.0.0.1/?p=1",
+            "entity_type": "post",
+            "locale": "ru",
+            "variables_mirror": {}
+        })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    let entity_id = entity_res["id"].as_str().unwrap().to_string();
+
+    let (status, pub_res) = send_json(
+        &app,
+        "POST",
+        &format!("/api/v1/projects/{project_id}/entities/{entity_id}/publish"),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(pub_res["webhook_delivery"]["attempted"], true);
+    assert_eq!(pub_res["webhook_delivery"]["ok"], true);
+    assert_eq!(pub_res["webhook_delivery"]["status"], 200);
+
+    let raw_http = captured_task.await.unwrap();
+    let (head, body) = raw_http.split_once("\r\n\r\n").unwrap();
+    let mut ts_val: Option<i64> = None;
+    let mut sig_val: Option<String> = None;
+    for line in head.lines() {
+        if let Some(v) = line.strip_prefix("X-SchemaOps-Timestamp: ") {
+            ts_val = v.trim().parse().ok();
+        }
+        if let Some(v) = line.strip_prefix("X-SchemaOps-Signature: ") {
+            sig_val = Some(v.trim().to_string());
+        }
+    }
+    let ts = ts_val.unwrap();
+    let sig = sig_val.unwrap();
+    assert!(verify_hmac_sha256(
+        &hmac_secret,
+        ts,
+        OffsetDateTime::now_utc().unix_timestamp(),
+        body.as_bytes(),
+        &sig
+    ));
+}

@@ -43,7 +43,7 @@ final class ASO_Hooks
         if (wp_is_post_autosave($post_id) || wp_is_post_revision($post_id)) {
             return;
         }
-        if ($post->post_status !== 'publish') {
+        if ($post->post_status !== 'publish' || !is_post_type_viewable($post->post_type)) {
             return;
         }
         $this->sync_post($post);
