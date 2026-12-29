@@ -146,7 +146,7 @@ pub fn build_router_with_config<S: WorkspaceStore + 'static>(
         )
         .route(
             "/api/v1/projects/{project_id}/entities/{entity_id}/override",
-            put(upsert_override::<S>),
+            put(upsert_override::<S>).get(get_override::<S>),
         )
         .route(
             "/api/v1/projects/{project_id}/entities/{entity_id}/publish",
@@ -300,6 +300,16 @@ async fn upsert_override<S: WorkspaceStore>(
         .upsert_override(ProjectId(project_id), EntityId(entity_id), input)
         .await?;
     Ok(Json(saved))
+}
+
+async fn get_override<S: WorkspaceStore>(
+    State(svc): State<Arc<AppService<S>>>,
+    Path((project_id, entity_id)): Path<(Uuid, Uuid)>,
+) -> Result<impl IntoResponse, ApiError> {
+    let ov = svc
+        .get_override(ProjectId(project_id), EntityId(entity_id))
+        .await?;
+    Ok(Json(ov))
 }
 
 async fn publish_entity<S: WorkspaceStore>(

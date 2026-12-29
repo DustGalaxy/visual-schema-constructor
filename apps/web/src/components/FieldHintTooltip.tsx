@@ -43,7 +43,7 @@ export function FieldHintTooltip({
         {children}
         <Info
           className={`h-2.5 w-2.5 shrink-0 transition ${
-            isOpen ? 'text-indigo-300' : 'text-slate-600 group-hover/hint:text-indigo-300'
+            isOpen ? 'text-notion-accent' : 'text-notion-muted/60 group-hover/hint:text-notion-accent'
           }`}
         />
       </button>
@@ -52,48 +52,48 @@ export function FieldHintTooltip({
         <div
           role="tooltip"
           onClick={(e) => e.stopPropagation()}
-          className="absolute left-0 top-full z-40 mt-1.5 w-72 rounded-lg border border-slate-700 bg-slate-900/95 p-2.5 text-left shadow-2xl backdrop-blur-sm"
+          className="absolute left-0 top-full z-40 mt-1.5 w-72 rounded-lg border border-notion-border bg-notion-elevated p-2.5 text-left shadow-lg"
         >
           <div className="mb-1 flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="truncate font-mono text-[11px] font-semibold text-slate-100">
+              <span className="truncate font-mono text-[11px] font-semibold text-notion-text">
                 {fieldKey}
               </span>
               {requirement === 'required' && (
-                <span className="rounded bg-rose-500/20 px-1 py-px text-[9px] font-semibold text-rose-300">
+                <span className="rounded bg-notion-red-bg px-1 py-px text-[9px] font-semibold text-notion-red">
                   Required
                 </span>
               )}
               {requirement === 'recommended' && (
-                <span className="rounded bg-amber-500/20 px-1 py-px text-[9px] font-semibold text-amber-300">
+                <span className="rounded bg-notion-amber-bg px-1 py-px text-[9px] font-semibold text-notion-amber">
                   Recommended
                 </span>
               )}
             </div>
             {rangeText && (
-              <span className="shrink-0 font-mono text-[9px] text-slate-400">{rangeText}</span>
+              <span className="shrink-0 font-mono text-[9px] text-notion-muted">{rangeText}</span>
             )}
           </div>
 
-          <p className="text-[11px] leading-snug text-slate-200">{hint.description}</p>
+          <p className="text-[11px] leading-snug text-notion-secondary">{hint.description}</p>
 
           {hint.format && (
-            <div className="mt-1.5 text-[10px] text-slate-400">
-              <span className="font-semibold text-slate-300">Формат:</span> {hint.format}
+            <div className="mt-1.5 text-[10px] text-notion-secondary">
+              <span className="font-semibold text-notion-text">Формат:</span> {hint.format}
             </div>
           )}
 
           {hint.example && (
-            <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-400">
-              <span className="shrink-0 font-semibold text-slate-300">Пример:</span>
-              <code className="truncate rounded bg-slate-950 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300">
+            <div className="mt-1 flex items-center gap-1.5 text-[10px] text-notion-secondary">
+              <span className="shrink-0 font-semibold text-notion-text">Пример:</span>
+              <code className="truncate rounded bg-notion-subtle px-1.5 py-0.5 font-mono text-[10px] text-notion-purple">
                 {hint.example}
               </code>
             </div>
           )}
 
           {hint.seoNote && (
-            <div className="mt-1.5 rounded border border-indigo-500/25 bg-indigo-500/10 px-2 py-1 text-[10px] leading-snug text-indigo-200">
+            <div className="mt-1.5 rounded border border-notion-blue-border bg-notion-blue-bg px-2 py-1 text-[10px] leading-snug text-notion-blue">
               <span className="font-semibold">SEO:</span> {hint.seoNote}
             </div>
           )}

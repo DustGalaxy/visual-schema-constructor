@@ -69,7 +69,7 @@ export function TemplateTokenInput({
             setEditing(false);
           }
         }}
-        className="w-full rounded border border-indigo-500 bg-slate-950 px-2 py-0.5 font-mono text-xs text-slate-100 focus:outline-none"
+        className="w-full rounded-[4px] border border-notion-accent bg-notion-bg px-2 py-0.5 font-mono text-[12.5px] text-notion-text placeholder:text-notion-muted focus:outline-none"
       />
     );
   }
@@ -86,17 +86,17 @@ export function TemplateTokenInput({
           setEditing(true);
         }
       }}
-      className="flex min-h-[26px] w-full cursor-text flex-wrap items-center gap-x-1 gap-y-0.5 rounded border border-slate-700/80 bg-slate-950/90 px-2 py-0.5 hover:border-slate-600 focus:border-indigo-500 focus:outline-none"
+      className="flex min-h-[26px] w-full min-w-0 cursor-text flex-wrap items-center gap-x-1 gap-y-0.5 overflow-hidden rounded-[4px] border border-transparent bg-transparent px-1.5 py-0.5 transition hover:border-notion-border hover:bg-notion-hover focus:border-notion-accent focus:bg-notion-bg focus:outline-none"
     >
       {segments.length === 0 ? (
-        <span className="text-xs text-slate-600">{placeholder}</span>
+        <span className="text-[12.5px] text-notion-muted">{placeholder}</span>
       ) : (
         segments.map((seg, idx) => {
           if (seg.kind === 'text') {
             return (
               <span
                 key={`t-${idx}`}
-                className="whitespace-pre-wrap break-words text-xs leading-snug text-slate-100"
+                className="min-w-0 whitespace-pre-wrap break-all text-[12.5px] leading-snug text-notion-text"
               >
                 {seg.value}
               </span>
@@ -104,8 +104,8 @@ export function TemplateTokenInput({
           }
 
           const chipTheme = seg.isLoop
-            ? 'bg-amber-500/20 text-amber-200 ring-amber-400/35'
-            : 'bg-indigo-500/20 text-indigo-200 ring-indigo-400/35';
+            ? 'bg-notion-amber-bg text-notion-amber border border-notion-amber-border'
+            : 'bg-notion-purple-bg text-notion-purple border border-notion-purple-border';
 
           const primary = seg.parts[0] ?? seg.expr;
           const fallbacks = seg.parts.slice(1);
@@ -114,7 +114,7 @@ export function TemplateTokenInput({
             <span
               key={`v-${idx}`}
               title={seg.raw}
-              className={`inline-flex max-w-full items-center gap-1 rounded px-1.5 py-px font-mono text-[11px] leading-tight ring-1 ring-inset ${chipTheme}`}
+              className={`inline-flex max-w-full items-center gap-1 rounded-[4px] px-1.5 py-px font-mono text-[11px] leading-tight ${chipTheme}`}
             >
               <span className="truncate font-medium">{primary}</span>
               {fallbacks.length > 0 && (
@@ -128,7 +128,7 @@ export function TemplateTokenInput({
                   e.stopPropagation();
                   removeAt(idx);
                 }}
-                className="ml-0.5 rounded p-px opacity-65 hover:bg-slate-950/40 hover:opacity-100"
+                className="ml-0.5 rounded p-px opacity-60 hover:bg-notion-hover hover:opacity-100"
               >
                 <X className="h-2.5 w-2.5" />
               </button>

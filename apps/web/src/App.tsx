@@ -1,5 +1,5 @@
 import { Code2, SlidersHorizontal } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DevModeDrawer } from './components/DevModeDrawer';
 import { HeaderBar } from './components/HeaderBar';
 import { ImportJsonLdDialog } from './components/ImportJsonLdDialog';
@@ -13,12 +13,15 @@ import { ReleasesPanel } from './components/ReleasesPanel';
 import { VariablesPanel } from './components/VariablesPanel';
 import { LAYER_META } from './domain/layerMeta';
 import { BLUEPRINT_PRESETS } from './domain/presets';
+import { mergeArrayVariablesWithDiscovery } from './domain/vocabHelpers';
 import { useApiSync } from './state/useApiSync';
+import { useColorScheme } from './state/useColorScheme';
 import { useSchemaWorkspace } from './state/useSchemaWorkspace';
 
 export function App() {
   const { state, actions } = useSchemaWorkspace();
   const apiSync = useApiSync();
+  const { resolvedScheme, monacoTheme, toggleColorScheme } = useColorScheme();
   const [importOpen, setImportOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
@@ -78,8 +81,13 @@ export function App() {
 
   const handleSelectEntity = async (entityId: string) => {
     const selected = await apiSync.selectEntity(entityId);
-    if (selected?.variables_mirror && Object.keys(selected.variables_mirror).length > 0) {
-      actions.setVariablesText(JSON.stringify(selected.variables_mirror, null, 2));
+    if (!selected) return;
+    actions.setOverrideDoc(selected.overrideDoc);
+    if (
+      selected.entity.variables_mirror &&
+      Object.keys(selected.entity.variables_mirror).length > 0
+    ) {
+      actions.setVariablesText(JSON.stringify(selected.entity.variables_mirror, null, 2));
     }
   };
 
@@ -123,7 +131,7 @@ export function App() {
 
   if (state.wasmError) {
     return (
-      <div className="flex h-screen items-center justify-center bg-slate-950 p-6 text-sm text-rose-300">
+      <div className="flex h-screen items-center justify-center bg-notion-bg p-6 text-sm text-notion-red">
         Ошибка загрузки WASM-ядра: {state.wasmError}
       </div>
     );
@@ -146,8 +154,20 @@ export function App() {
         ? `URL · ${state.pageUrl}`
         : `Шаблон «${state.activeTemplate.name}» · ${state.activeTemplate.matchRule}`;
 
+  const mergedArrayVariables = useMemo(
+    () => mergeArrayVariablesWithDiscovery(state.arrayVariables, apiSync.discovery),
+    [state.arrayVariables, apiSync.discovery],
+  );
+  const totalVariablesCount = useMemo(() => {
+    const keys = new Set(state.availableVariables);
+    for (const f of apiSync.discovery?.fields ?? []) {
+      keys.add(f.key);
+    }
+    return keys.size;
+  }, [state.availableVariables, apiSync.discovery]);
+
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
+    <div className="flex h-screen flex-col overflow-hidden bg-notion-bg text-notion-text">
       <HeaderBar
         ready={state.ready}
         apiOnline={apiSync.apiOnline}
@@ -159,6 +179,8 @@ export function App() {
         compileOutcome={state.compileOutcome}
         copied={copied}
         devModeOpen={devModeOpen}
+        colorScheme={resolvedScheme}
+        onToggleTheme={toggleColorScheme}
         onSelectProject={handleSelectProject}
         onOpenNewProject={() => setNewProjectOpen(true)}
         onOpenImport={() => setImportOpen(true)}
@@ -180,7 +202,8 @@ export function App() {
           templateNodes={state.templateDoc.nodes}
           baseHost={state.baseHost}
           pageUrl={state.pageUrl}
-          variablesCount={state.availableVariables.length}
+          variablesCount={totalVariablesCount}
+          discovery={apiSync.discovery}
           selectedBlockPath={state.selectedBlockPath}
           onSwitchTab={actions.switchTab}
           onSelectLayerBlock={actions.selectLayerBlock}
@@ -199,33 +222,34 @@ export function App() {
           onOpenGuide={() => setGuideOpen(true)}
         />
 
-        <main className="flex flex-1 min-w-0 flex-col bg-slate-950">
+        <main className="flex flex-1 min-w-0 flex-col bg-notion-bg">
           {state.activeTab !== 'variables' && (
-            <div className="flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/40 px-4 py-1.5">
+            <div className="flex items-center justify-between gap-2 border-b border-notion-border bg-notion-bg px-4 py-1.5">
               <div className="flex min-w-0 items-center gap-2">
-                <span className="shrink-0 text-xs font-medium text-slate-300">Поля · Слой</span>
+                <span className="shrink-0 text-xs text-notion-muted">Слой</span>
                 <span
-                  className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${LAYER_META[activeLayerKey].badgeClass}`}
+                  className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase ${LAYER_META[activeLayerKey].badgeClass}`}
                 >
                   {activeLayerKey}
                 </span>
+                <span className="text-notion-muted">/</span>
                 <span
                   title={scopeSummary}
                   className={`truncate font-mono text-[11px] ${
-                    activeLayerKey === 'override' ? 'text-amber-300' : 'text-slate-400'
+                    activeLayerKey === 'override' ? 'text-notion-amber' : 'text-notion-secondary'
                   }`}
                 >
                   {scopeSummary}
                 </span>
               </div>
-              <div className="flex shrink-0 rounded-md border border-slate-800 bg-slate-900 p-0.5">
+              <div className="flex shrink-0 rounded-[5px] border border-notion-border bg-notion-subtle p-0.5">
                 <button
                   type="button"
                   onClick={() => actions.setEditorMode('inspector')}
-                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium ${
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] px-2.5 py-0.5 text-xs font-medium transition ${
                     state.editorMode === 'inspector'
-                      ? 'bg-indigo-600/25 text-indigo-200'
-                      : 'text-slate-400 hover:text-slate-200'
+                      ? 'bg-notion-elevated text-notion-text shadow-xs'
+                      : 'text-notion-secondary hover:text-notion-text'
                   }`}
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -234,10 +258,10 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => actions.setEditorMode('dsl')}
-                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1 text-xs font-medium ${
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] px-2.5 py-0.5 text-xs font-medium transition ${
                     state.editorMode === 'dsl'
-                      ? 'bg-indigo-600/25 text-indigo-200'
-                      : 'text-slate-400 hover:text-slate-200'
+                      ? 'bg-notion-elevated text-notion-text shadow-xs'
+                      : 'text-notion-secondary hover:text-notion-text'
                   }`}
                 >
                   <Code2 className="h-3.5 w-3.5" />
@@ -255,6 +279,12 @@ export function App() {
                 previousPrice={state.previousPrice}
                 variablesText={state.variablesText}
                 variablesParseError={state.variablesParseError}
+                discovery={apiSync.discovery}
+                hasProject={Boolean(apiSync.project)}
+                monacoTheme={monacoTheme}
+                onRefreshDiscovery={() => {
+                  void apiSync.refreshDiscovery();
+                }}
                 onChangeBaseHost={actions.setBaseHost}
                 onChangePaginated={actions.setIsPaginated}
                 onChangePreviousPrice={actions.setPreviousPrice}
@@ -270,7 +300,8 @@ export function App() {
                 rules={state.rules}
                 allEntities={state.allEntities}
                 availableVariables={state.availableVariables}
-                arrayVariables={state.arrayVariables}
+                arrayVariables={mergedArrayVariables}
+                discovery={apiSync.discovery}
                 compiledJsonLd={state.compileOutcome?.compiled_jsonld}
                 onSelectPath={actions.selectBlockPath}
                 onUpdateFieldAtPath={actions.updateFieldAtPath}
@@ -281,7 +312,11 @@ export function App() {
                 onJumpToIdRef={actions.jumpToIdRef}
               />
             ) : (
-              <JsonDslEditor doc={state.activeDoc} onReplaceDoc={actions.replaceActiveDoc} />
+              <JsonDslEditor
+                doc={state.activeDoc}
+                monacoTheme={monacoTheme}
+                onReplaceDoc={actions.replaceActiveDoc}
+              />
             )}
           </div>
         </main>
@@ -291,12 +326,14 @@ export function App() {
           compileError={state.compileError}
           collapsed={outputCollapsed}
           activeTab={outputTab}
+          monacoTheme={monacoTheme}
           onChangeTab={setOutputTab}
           activeLkgVersion={apiSync.activeLkgVersion}
           releasesPanel={
             <ReleasesPanel
               apiOnline={apiSync.apiOnline}
               busy={apiSync.busy}
+              blocked={state.compileOutcome?.status === 'blocked'}
               error={apiSync.error}
               project={apiSync.project}
               credentials={apiSync.credentials}

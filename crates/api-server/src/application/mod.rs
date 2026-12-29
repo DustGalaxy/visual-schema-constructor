@@ -616,6 +616,28 @@ impl<S: WorkspaceStore> AppService<S> {
         self.store.upsert_override(ov).await
     }
 
+    pub async fn get_override(
+        &self,
+        project_id: ProjectId,
+        entity_id: EntityId,
+    ) -> Result<UrlOverride, AppError> {
+        let entity = self
+            .store
+            .get_entity(entity_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("entity {}", entity_id.0)))?;
+        if entity.project_id != project_id {
+            return Err(AppError::Forbidden(
+                "entity does not belong to project".to_string(),
+            ));
+        }
+
+        self.store
+            .get_override(entity_id)
+            .await?
+            .ok_or_else(|| AppError::NotFound(format!("override for entity {}", entity_id.0)))
+    }
+
     pub async fn publish_entity(
         &self,
         project_id: ProjectId,

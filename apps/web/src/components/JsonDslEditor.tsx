@@ -4,10 +4,11 @@ import type { GraphDocument } from '../domain/types';
 
 interface JsonDslEditorProps {
   doc: GraphDocument;
+  monacoTheme?: 'vs' | 'vs-dark';
   onReplaceDoc: (next: GraphDocument) => void;
 }
 
-export function JsonDslEditor({ doc, onReplaceDoc }: JsonDslEditorProps) {
+export function JsonDslEditor({ doc, monacoTheme = 'vs-dark', onReplaceDoc }: JsonDslEditorProps) {
   const [draft, setDraft] = useState(() => JSON.stringify(doc, null, 2));
   const [parseError, setParseError] = useState<string | null>(null);
 
@@ -46,9 +47,9 @@ export function JsonDslEditor({ doc, onReplaceDoc }: JsonDslEditorProps) {
   };
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col bg-notion-bg">
       {parseError && (
-        <div className="border-b border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-300">
+        <div className="border-b border-notion-red-border bg-notion-red-bg px-4 py-1.5 text-xs text-notion-red">
           Ошибка синтаксиса JSON-DSL: {parseError}
         </div>
       )}
@@ -56,7 +57,7 @@ export function JsonDslEditor({ doc, onReplaceDoc }: JsonDslEditorProps) {
         <Editor
           height="100%"
           language="json"
-          theme="vs-dark"
+          theme={monacoTheme}
           value={draft}
           onChange={handleChange}
           options={{

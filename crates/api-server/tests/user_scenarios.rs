@@ -953,3 +953,102 @@ async fn scenario_d_dev_mode_observability_traces_and_db_counts() {
     assert_eq!(db_res["counts"]["snapshots"], 2);
     assert_eq!(db_res["counts"]["discoveries"], 1);
 }
+
+#[tokio::test]
+async fn scenario_5_get_and_put_url_override_persistence() {
+    let store = InMemoryStore::default();
+    let svc = Arc::new(AppService::new(store).unwrap());
+    let app = build_router_with_config(
+        svc,
+        RouterConfig {
+            dev_mode: true,
+            storage_engine: "in_memory".to_string(),
+            trace_store: Some(DevTraceStore::new(50)),
+        },
+    );
+
+    let (status, created) = send_json(
+        &app,
+        "POST",
+        "/api/v1/projects",
+        Some(json!({
+            "name": "Override Persistence Test",
+            "allowed_host": "override.example.com",
+            "default_locale": "ru"
+        })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::CREATED);
+    let project_id = created["project"]["id"].as_str().unwrap();
+
+    let (status, entity) = send_json(
+        &app,
+        "PUT",
+        &format!("/api/v1/projects/{project_id}/entities"),
+        Some(json!({
+            "source_id": "wp:post:505",
+            "canonical_url": "https://override.example.com/product/a",
+            "entity_type": "product",
+            "locale": "ru",
+            "is_paginated": false,
+            "variables_mirror": {}
+        })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    let entity_id = entity["id"].as_str().unwrap();
+
+    // 1. Before saving override -> 404
+    let (status, _) = send_json(
+        &app,
+        "GET",
+        &format!("/api/v1/projects/{project_id}/entities/{entity_id}/override"),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 2. Save override via PUT
+    let override_ir = json!({
+        "ir_version": 1,
+        "nodes": [{
+            "id": "node_org",
+            "fields": {
+                "sameAs": {
+                    "$merge": "append",
+                    "items": ["https://www.linkedin.com/company/override-test"]
+                }
+            }
+        }]
+    });
+    let (status, put_res) = send_json(
+        &app,
+        "PUT",
+        &format!("/api/v1/projects/{project_id}/entities/{entity_id}/override"),
+        Some(json!({ "override_ir": override_ir })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(put_res["version"], 1);
+
+    // 3. GET returns 200 with matching override_ir and version == 1
+    let (status, get_res) = send_json(
+        &app,
+        "GET",
+        &format!("/api/v1/projects/{project_id}/entities/{entity_id}/override"),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(get_res["version"], 1);
+    assert_eq!(get_res["override_ir"]["nodes"][0]["id"], "node_org");
+    assert_eq!(
+        get_res["override_ir"]["nodes"][0]["fields"]["sameAs"]["items"][0],
+        "https://www.linkedin.com/company/override-test"
+    );
+}

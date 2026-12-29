@@ -107,6 +107,36 @@ export interface BlueprintPreset {
   variables: Record<string, unknown>;
 }
 
+export interface DiscoveredPostType {
+  slug: string;
+  label: string;
+  has_archive: boolean;
+}
+
+export interface DiscoveredTaxonomy {
+  slug: string;
+  label: string;
+  object_types: string[];
+}
+
+export interface DiscoveredField {
+  key: string;
+  label: string;
+  source: string;
+  value_type: string;
+}
+
+export interface ConnectorDiscovery {
+  site_url: string;
+  wp_version: string;
+  env_type: string;
+  webhook_url?: string | null;
+  post_types: DiscoveredPostType[];
+  taxonomies: DiscoveredTaxonomy[];
+  fields: DiscoveredField[];
+  updated_at: string;
+}
+
 export const MVP_SCHEMA_TYPES = [
   'Organization',
   'LocalBusiness',

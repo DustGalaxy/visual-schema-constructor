@@ -93,31 +93,31 @@ export function LayerGuideModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-notion-bg p-4 backdrop-blur-sm">
+      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-notion-border-strong bg-notion-elevated shadow-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+        <div className="flex items-center justify-between border-b border-notion-border px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <Layers className="h-4 w-4 text-indigo-400" />
+            <Layers className="h-4 w-4 text-notion-purple" />
             <div>
-              <h2 className="text-sm font-semibold text-slate-100">
+              <h2 className="text-sm font-semibold text-notion-text">
                 Как устроены слои Schema.org
               </h2>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-[11px] text-notion-secondary">
                 Наследование Global → Template → URL Override и работа с переменными
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="flex rounded-md border border-slate-800 bg-slate-950 p-0.5 text-xs">
+            <div className="flex rounded-md border border-notion-border bg-notion-bg p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setMode('overview')}
                 className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-medium transition ${
                   mode === 'overview'
-                    ? 'bg-indigo-600/25 text-indigo-200'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-notion-purple-bg text-notion-purple'
+                    : 'text-notion-secondary hover:text-notion-text'
                 }`}
               >
                 <BookOpen className="h-3.5 w-3.5" />
@@ -128,8 +128,8 @@ export function LayerGuideModal({
                 onClick={() => setMode('tour')}
                 className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-medium transition ${
                   mode === 'tour'
-                    ? 'bg-indigo-600/25 text-indigo-200'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-notion-purple-bg text-notion-purple'
+                    : 'text-notion-secondary hover:text-notion-text'
                 }`}
               >
                 <Compass className="h-3.5 w-3.5" />
@@ -141,7 +141,7 @@ export function LayerGuideModal({
               type="button"
               onClick={onClose}
               aria-label="Закрыть справку"
-              className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+              className="rounded p-1 text-notion-secondary hover:bg-notion-hover hover:text-notion-text"
             >
               <X className="h-4 w-4" />
             </button>
@@ -161,7 +161,7 @@ export function LayerGuideModal({
                     <div key={tab}>
                       <div
                         className={`rounded-lg border p-3 transition ${meta.cardBorderClass} ${
-                          isCurrent ? 'ring-1 ring-slate-400/50' : ''
+                          isCurrent ? 'ring-1 ring-notion-border-strong' : ''
                         }`}
                       >
                         <div className="flex items-start justify-between gap-3">
@@ -173,17 +173,17 @@ export function LayerGuideModal({
                                 <LayerIcon tab={tab} className="h-3 w-3" />
                                 {meta.step}. {meta.title}
                               </span>
-                              <span className="text-[11px] font-medium text-slate-200">
+                              <span className="text-[11px] font-medium text-notion-text">
                                 {meta.subtitle}
                               </span>
                               {isCurrent && (
-                                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                                <span className="rounded bg-notion-subtle px-1.5 py-0.5 text-[10px] text-notion-secondary">
                                   вы здесь
                                 </span>
                               )}
                             </div>
-                            <p className="text-slate-300 leading-relaxed">{meta.detailedDesc}</p>
-                            <p className="font-mono text-[11px] text-slate-400">
+                            <p className="text-notion-secondary leading-relaxed">{meta.detailedDesc}</p>
+                            <p className="font-mono text-[11px] text-notion-secondary">
                               Пример: {meta.example}
                             </p>
                           </div>
@@ -191,7 +191,7 @@ export function LayerGuideModal({
                           <button
                             type="button"
                             onClick={() => jumpTo(tab)}
-                            className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+                            className="inline-flex shrink-0 items-center gap-1 rounded border border-notion-border-strong bg-notion-subtle px-2.5 py-1 text-[11px] font-medium text-notion-text hover:bg-notion-active"
                           >
                             Открыть
                             <ArrowRight className="h-3 w-3" />
@@ -200,7 +200,7 @@ export function LayerGuideModal({
                       </div>
 
                       {idx < pipelineLayers.length - 1 && (
-                        <div className="flex items-center justify-center py-1 text-[10px] text-slate-500">
+                        <div className="flex items-center justify-center py-1 text-[10px] text-notion-muted">
                           <ArrowDown className="mr-1 h-3 w-3" />
                           наследуется и дополняется
                         </div>
@@ -221,14 +221,14 @@ export function LayerGuideModal({
                         <Variable className="h-3 w-3" />
                         {LAYER_META.variables.title}
                       </span>
-                      <span className="text-[11px] font-medium text-slate-200">
+                      <span className="text-[11px] font-medium text-notion-text">
                         {LAYER_META.variables.subtitle}
                       </span>
                     </div>
-                    <p className="text-slate-300 leading-relaxed">
+                    <p className="text-notion-secondary leading-relaxed">
                       {LAYER_META.variables.detailedDesc}
                     </p>
-                    <p className="font-mono text-[11px] text-slate-400">
+                    <p className="font-mono text-[11px] text-notion-secondary">
                       Пример: {LAYER_META.variables.example}
                     </p>
                   </div>
@@ -236,7 +236,7 @@ export function LayerGuideModal({
                   <button
                     type="button"
                     onClick={() => jumpTo('variables')}
-                    className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+                    className="inline-flex shrink-0 items-center gap-1 rounded border border-notion-border-strong bg-notion-subtle px-2.5 py-1 text-[11px] font-medium text-notion-text hover:bg-notion-active"
                   >
                     Открыть
                     <ArrowRight className="h-3 w-3" />
@@ -245,25 +245,25 @@ export function LayerGuideModal({
               </div>
 
               {/* Cheat-sheet */}
-              <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 space-y-1.5">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+              <div className="rounded-lg border border-notion-border bg-notion-bg p-3 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-notion-secondary">
+                  <ShieldCheck className="h-3.5 w-3.5 text-notion-green" />
                   Как читать интерфейс
                 </div>
-                <ul className="space-y-1 text-[11px] text-slate-300">
+                <ul className="space-y-1 text-[11px] text-notion-secondary">
                   <li className="flex items-center gap-2">
-                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-rose-400" />
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-notion-red" />
                     <span>
                       Красная точка — <strong>Required</strong> (без поля Google не примет Rich Result);{' '}
-                      <span className="text-amber-300">янтарная</span> — <strong>Recommended</strong>.
+                      <span className="text-notion-amber">янтарная</span> — <strong>Recommended</strong>.
                     </span>
                   </li>
                   <li>
                     • Чипы{' '}
-                    <code className="rounded bg-indigo-500/20 px-1 py-px text-indigo-200">
+                    <code className="rounded bg-notion-purple-bg px-1 py-px text-notion-purple">
                       wc.title | wp.post_title
                     </code>{' '}
-                    — подстановка переменных с fallback через <code className="text-slate-200">|</code>{' '}
+                    — подстановка переменных с fallback через <code className="text-notion-text">|</code>{' '}
                     (клик по полю открывает текст).
                   </li>
                   <li>
@@ -283,7 +283,7 @@ export function LayerGuideModal({
                     type="button"
                     onClick={() => setTourStep(idx)}
                     className={`h-1.5 flex-1 rounded-full transition ${
-                      idx <= tourStep ? 'bg-indigo-500' : 'bg-slate-800'
+                      idx <= tourStep ? 'bg-notion-accent' : 'bg-notion-subtle'
                     }`}
                     aria-label={s.badge}
                   />
@@ -298,14 +298,14 @@ export function LayerGuideModal({
                     <LayerIcon tab={currentTour.tab} className="h-3.5 w-3.5" />
                     {currentTour.badge}
                   </span>
-                  <span className="text-[11px] text-slate-400">{currentTourMeta.subtitle}</span>
+                  <span className="text-[11px] text-notion-secondary">{currentTourMeta.subtitle}</span>
                 </div>
 
-                <h3 className="text-base font-semibold text-slate-100">{currentTour.title}</h3>
-                <p className="text-xs leading-relaxed text-slate-300">{currentTour.body}</p>
+                <h3 className="text-base font-semibold text-notion-text">{currentTour.title}</h3>
+                <p className="text-xs leading-relaxed text-notion-secondary">{currentTour.body}</p>
 
-                <div className="rounded-md border border-slate-800 bg-slate-950/80 px-3 py-2 text-[11px] text-slate-300">
-                  <span className="font-semibold text-indigo-300">Совет: </span>
+                <div className="rounded-md border border-notion-border bg-notion-bg px-3 py-2 text-[11px] text-notion-secondary">
+                  <span className="font-semibold text-notion-purple">Совет: </span>
                   {currentTour.tip}
                 </div>
 
@@ -313,7 +313,7 @@ export function LayerGuideModal({
                   <button
                     type="button"
                     onClick={() => jumpTo(currentTour.tab)}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-100 hover:bg-slate-700"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-notion-border-strong bg-notion-subtle px-3 py-1.5 text-xs font-medium text-notion-text hover:bg-notion-active"
                   >
                     Перейти в {currentTourMeta.title}
                     <ArrowRight className="h-3.5 w-3.5" />
@@ -324,7 +324,7 @@ export function LayerGuideModal({
                       type="button"
                       disabled={tourStep === 0}
                       onClick={() => setTourStep((s) => Math.max(0, s - 1))}
-                      className="rounded-md border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+                      className="rounded-md border border-notion-border-strong px-3 py-1.5 text-xs text-notion-secondary hover:bg-notion-hover disabled:opacity-40"
                     >
                       Назад
                     </button>
@@ -332,7 +332,7 @@ export function LayerGuideModal({
                       <button
                         type="button"
                         onClick={() => setTourStep((s) => s + 1)}
-                        className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
+                        className="rounded-md bg-notion-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-notion-accent-hover"
                       >
                         Далее
                       </button>
@@ -340,7 +340,7 @@ export function LayerGuideModal({
                       <button
                         type="button"
                         onClick={onClose}
-                        className="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
+                        className="rounded-md bg-notion-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-notion-accent-hover"
                       >
                         Готово
                       </button>

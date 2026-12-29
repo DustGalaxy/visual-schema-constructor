@@ -1,5 +1,38 @@
 import type { BlueprintPreset } from './types';
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function replaceHostDeep<T>(value: T, fromHost: string, toHost: string): T {
+  const from = fromHost.trim();
+  const to = toHost.trim();
+  if (!from || !to || from.toLowerCase() === to.toLowerCase()) {
+    return value;
+  }
+
+  const re = new RegExp(escapeRegExp(from), 'gi');
+
+  const visit = (node: unknown): unknown => {
+    if (typeof node === 'string') {
+      return node.replace(re, to);
+    }
+    if (Array.isArray(node)) {
+      return node.map(visit);
+    }
+    if (node && typeof node === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(node)) {
+        out[k] = visit(v);
+      }
+      return out;
+    }
+    return node;
+  };
+
+  return visit(value) as T;
+}
+
 export const BLUEPRINT_PRESETS: BlueprintPreset[] = [
   {
     id: 'ecommerce-product-faq',

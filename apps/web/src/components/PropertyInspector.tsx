@@ -23,12 +23,14 @@ import {
 } from '../domain/blockTree';
 import {
   MVP_SCHEMA_TYPES,
+  type ConnectorDiscovery,
   type LayerKey,
   type NodeIr,
   type RuleSet,
   type SchemaVocab,
 } from '../domain/types';
 import {
+  buildDiscoveryVariableGroups,
   getPropertiesForType,
   lookupCompiledFieldValue,
   type ArrayVariableInfo,
@@ -60,6 +62,7 @@ interface PropertyInspectorProps {
   allEntities: EntityRefOption[];
   availableVariables: string[];
   arrayVariables: ArrayVariableInfo[];
+  discovery?: ConnectorDiscovery | null;
   compiledJsonLd: Record<string, unknown> | undefined;
   onSelectPath: (path: BlockPath) => void;
   onUpdateFieldAtPath: (path: BlockPath, key: string, value: unknown) => void;
@@ -168,6 +171,7 @@ interface BlockContentProps {
   allEntities: EntityRefOption[];
   availableVariables: string[];
   arrayVariables: ArrayVariableInfo[];
+  discovery?: ConnectorDiscovery | null;
   compiledJsonLd: Record<string, unknown> | undefined;
   onToggleCollapse: (key: string) => void;
   onSelectPath: (path: BlockPath) => void;
@@ -198,6 +202,7 @@ function BlockContent({
   allEntities,
   availableVariables,
   arrayVariables,
+  discovery,
   compiledJsonLd,
   onToggleCollapse,
   onSelectPath,
@@ -211,6 +216,38 @@ function BlockContent({
   const [fieldQuery, setFieldQuery] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [openVarField, setOpenVarField] = useState<string | null>(null);
+  const [varQuery, setVarQuery] = useState('');
+
+  const discoveryGroups = useMemo(
+    () => buildDiscoveryVariableGroups(discovery ?? null),
+    [discovery],
+  );
+  const discoveredKeySet = useMemo(
+    () => new Set((discovery?.fields ?? []).map((f) => f.key)),
+    [discovery],
+  );
+  const normalizedVarQuery = varQuery.trim().toLowerCase();
+  const filteredDiscoveryGroups = useMemo(() => {
+    if (!normalizedVarQuery) return discoveryGroups;
+    return discoveryGroups
+      .map((group) => ({
+        ...group,
+        fields: group.fields.filter(
+          (f) =>
+            f.key.toLowerCase().includes(normalizedVarQuery) ||
+            f.label.toLowerCase().includes(normalizedVarQuery),
+        ),
+      }))
+      .filter((group) => group.fields.length > 0);
+  }, [discoveryGroups, normalizedVarQuery]);
+  const projectVariables = useMemo(() => {
+    const base =
+      discoveredKeySet.size > 0
+        ? availableVariables.filter((v) => !discoveredKeySet.has(v))
+        : availableVariables;
+    if (!normalizedVarQuery) return base;
+    return base.filter((v) => v.toLowerCase().includes(normalizedVarQuery));
+  }, [availableVariables, discoveredKeySet, normalizedVarQuery]);
 
   const allKeys = useMemo(
     () => Object.keys(fieldsMap).filter((k) => !k.startsWith('@') && !k.startsWith('$')),
@@ -259,6 +296,10 @@ function BlockContent({
     const keys = matched ? matched.itemKeys : ['position', 'index'];
     return keys.map((k) => `item.${k}`);
   }, [repeatSource, arrayVariables]);
+  const filteredLoopVars = useMemo(() => {
+    if (!normalizedVarQuery) return loopVars;
+    return loopVars.filter((v) => v.toLowerCase().includes(normalizedVarQuery));
+  }, [loopVars, normalizedVarQuery]);
 
   const handlePickProperty = (prop: PropertySuggestion) => {
     if (prop.isNestedObject) {
@@ -295,6 +336,7 @@ function BlockContent({
     const curr = stringifyScalar(fieldsMap[fieldKey]);
     onUpdateFieldAtPath(path, fieldKey, curr ? `${curr} ${token}` : token);
     setOpenVarField(null);
+    setVarQuery('');
   };
 
   const statusDotForField = (key: string) => {
@@ -302,7 +344,7 @@ function BlockContent({
       return (
         <span
           title="Required — обязательное поле"
-          className="h-1.5 w-1.5 shrink-0 rounded-full bg-rose-400 ring-2 ring-rose-500/25"
+          className="h-1.5 w-1.5 shrink-0 rounded-full bg-notion-red ring-2 ring-notion-red-border"
         />
       );
     }
@@ -310,7 +352,7 @@ function BlockContent({
       return (
         <span
           title="Recommended — рекомендуемое поле"
-          className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400 ring-2 ring-amber-500/20"
+          className="h-1.5 w-1.5 shrink-0 rounded-full bg-notion-amber ring-2 ring-notion-amber-border"
         />
       );
     }
@@ -322,17 +364,17 @@ function BlockContent({
       {/* Header + Add Field/Block Picker */}
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex items-center gap-2.5">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-notion-secondary">
             Поля ({scalarEntries.length})
             {nestedEntries.length > 0 && ` · Вложения (${nestedEntries.length})`}
           </span>
-          <span className="hidden items-center gap-2 text-[10px] text-slate-500 sm:inline-flex">
+          <span className="hidden items-center gap-2 text-[10px] text-notion-muted sm:inline-flex">
             <span className="inline-flex items-center gap-1">
-              <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
+              <span className="h-1.5 w-1.5 rounded-full bg-notion-red" />
               Req
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+              <span className="h-1.5 w-1.5 rounded-full bg-notion-amber" />
               Rec
             </span>
           </span>
@@ -341,7 +383,7 @@ function BlockContent({
         <div className="relative">
           <div className="flex items-center gap-1">
             <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-500" />
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-notion-muted" />
               <input
                 type="text"
                 value={fieldQuery}
@@ -359,7 +401,7 @@ function BlockContent({
                   }
                 }}
                 placeholder="Добавить поле / блок..."
-                className="w-44 rounded border border-slate-700 bg-slate-800 py-0.5 pl-6 pr-2 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                className="w-44 rounded border border-notion-border-strong bg-notion-subtle py-0.5 pl-6 pr-2 text-[11px] text-notion-text placeholder:text-notion-muted focus:border-notion-accent focus:outline-none"
               />
             </div>
             <button
@@ -371,22 +413,22 @@ function BlockContent({
                   setPickerOpen((v) => !v);
                 }
               }}
-              className="inline-flex items-center gap-1 rounded bg-indigo-600/20 px-1.5 py-0.5 text-[11px] font-medium text-indigo-200 ring-1 ring-indigo-500/40 hover:bg-indigo-600/30"
+              className="inline-flex items-center gap-1 rounded bg-notion-purple-bg px-1.5 py-0.5 text-[11px] font-medium text-notion-purple ring-1 ring-notion-purple-border hover:bg-notion-purple-bg"
             >
               <Plus className="h-3 w-3" /> Добавить
             </button>
           </div>
 
           {pickerOpen && (
-            <div className="absolute right-0 z-30 mt-1.5 w-80 rounded-lg border border-slate-700 bg-slate-900 shadow-2xl">
-              <div className="flex items-center justify-between border-b border-slate-800 px-3 py-1.5 text-[11px] text-slate-400">
+            <div className="absolute right-0 z-30 mt-1.5 w-80 rounded-lg border border-notion-border-strong bg-notion-elevated shadow-2xl">
+              <div className="flex items-center justify-between border-b border-notion-border px-3 py-1.5 text-[11px] text-notion-secondary">
                 <span>
-                  Свойства для <strong className="text-slate-200">{schemaType ?? 'Thing'}</strong>
+                  Свойства для <strong className="text-notion-text">{schemaType ?? 'Thing'}</strong>
                 </span>
                 <button
                   type="button"
                   onClick={() => setPickerOpen(false)}
-                  className="text-slate-500 hover:text-slate-200"
+                  className="text-notion-muted hover:text-notion-text"
                 >
                   Закрыть
                 </button>
@@ -395,7 +437,7 @@ function BlockContent({
               <div className="max-h-64 overflow-y-auto p-1.5 space-y-2">
                 {!fieldQuery.trim() && nestedSuggestions.length > 0 && (
                   <div>
-                    <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
+                    <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-notion-green">
                       Готовые вложенные блоки
                     </div>
                     <ul className="space-y-0.5">
@@ -407,9 +449,9 @@ function BlockContent({
                               onAddNestedBlock(path, s.fieldKey, s.value);
                               setPickerOpen(false);
                             }}
-                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-emerald-200 hover:bg-slate-800"
+                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-notion-green hover:bg-notion-hover"
                           >
-                            <Braces className="h-3 w-3 shrink-0 text-emerald-400" />
+                            <Braces className="h-3 w-3 shrink-0 text-notion-green" />
                             <span>{s.label}</span>
                           </button>
                         </li>
@@ -419,17 +461,17 @@ function BlockContent({
                 )}
 
                 <div>
-                  <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-notion-secondary">
                     Свойства Schema.org
                   </div>
                   <ul className="space-y-0.5">
                     {filteredSuggestions.length === 0 ? (
-                      <li className="px-2.5 py-2 text-xs text-slate-500">
+                      <li className="px-2.5 py-2 text-xs text-notion-muted">
                         {fieldQuery.trim() ? (
                           <button
                             type="button"
                             onClick={handleAddCustomField}
-                            className="flex w-full items-center justify-between rounded bg-slate-800 px-2 py-1.5 text-left text-indigo-300 hover:bg-slate-700"
+                            className="flex w-full items-center justify-between rounded bg-notion-subtle px-2 py-1.5 text-left text-notion-purple hover:bg-notion-active"
                           >
                             <span>Добавить кастомное поле «{fieldQuery.trim()}»</span>
                             <Plus className="h-3.5 w-3.5" />
@@ -446,32 +488,32 @@ function BlockContent({
                             <button
                               type="button"
                               onClick={() => handlePickProperty(prop)}
-                              className="w-full rounded-md px-2.5 py-1.5 text-left text-xs hover:bg-slate-800"
+                              className="w-full rounded-md px-2.5 py-1.5 text-left text-xs hover:bg-notion-hover"
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex min-w-0 items-center gap-1.5">
                                   {prop.isNestedObject && (
-                                    <Braces className="h-3 w-3 shrink-0 text-emerald-400" />
+                                    <Braces className="h-3 w-3 shrink-0 text-notion-green" />
                                   )}
-                                  <span className="truncate font-mono font-medium text-slate-100">
+                                  <span className="truncate font-mono font-medium text-notion-text">
                                     {prop.name}
                                   </span>
                                   {prop.group === 'required' && (
-                                    <span className="rounded bg-rose-500/20 px-1 py-0.2 text-[9px] font-semibold text-rose-300">
+                                    <span className="rounded bg-notion-red-bg px-1 py-0.2 text-[9px] font-semibold text-notion-red">
                                       REQ
                                     </span>
                                   )}
                                   {prop.group === 'recommended' && (
-                                    <span className="rounded bg-amber-500/20 px-1 py-0.2 text-[9px] font-semibold text-amber-300">
+                                    <span className="rounded bg-notion-amber-bg px-1 py-0.2 text-[9px] font-semibold text-notion-amber">
                                       REC
                                     </span>
                                   )}
                                 </div>
-                                <span className="shrink-0 font-mono text-[10px] text-slate-400">
+                                <span className="shrink-0 font-mono text-[10px] text-notion-secondary">
                                   {prop.ranges.slice(0, 2).join(' | ')}
                                 </span>
                               </div>
-                              <div className="mt-0.5 truncate text-[10px] text-slate-400">
+                              <div className="mt-0.5 truncate text-[10px] text-notion-secondary">
                                 {propHint.description}
                               </div>
                             </button>
@@ -502,7 +544,7 @@ function BlockContent({
                     if (suggestion) handlePickProperty(suggestion);
                     else onUpdateFieldAtPath(path, missingReq, '');
                   }}
-                  className="inline-flex items-center gap-1 rounded bg-rose-500/10 px-1.5 py-0.5 text-[10px] text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-500/20"
+                  className="inline-flex items-center gap-1 rounded bg-notion-red-bg px-1.5 py-0.5 text-[10px] text-notion-red ring-1 ring-notion-red-border hover:bg-notion-red-bg"
                 >
                   <Plus className="h-2.5 w-2.5" /> REQ: {missingReq}
                 </button>
@@ -513,7 +555,7 @@ function BlockContent({
 
       {/* Scalar fields */}
       {scalarEntries.length > 0 && (
-        <div className="divide-y divide-slate-800/60 rounded-md border border-slate-800/80 bg-slate-900/40">
+        <div className="divide-y divide-notion-border rounded-md border border-notion-border bg-notion-elevated">
           {scalarEntries.map(([key, val]) => {
             const mergeDir = isMergeDirective(val) ? val : null;
             const plainArr = Array.isArray(val) ? val : null;
@@ -531,9 +573,9 @@ function BlockContent({
                 : null;
 
             return (
-              <div key={key} className="px-2 py-1 hover:bg-slate-800/25">
+              <div key={key} className="px-2 py-1 hover:bg-notion-hover">
                 <div className="relative flex items-center gap-1.5">
-                  <div className="flex w-28 shrink-0 items-center gap-1.5 sm:w-32">
+                  <div className="flex w-24 shrink-0 items-center gap-1 xl:w-28">
                     {statusDotForField(key)}
                     <FieldHintTooltip
                       fieldKey={key}
@@ -547,7 +589,7 @@ function BlockContent({
                       }
                       ranges={vocab?.properties[key]?.ranges}
                     >
-                      <span className="truncate font-mono text-[11px] font-medium text-slate-200">
+                      <span className="truncate font-mono text-[11px] font-medium text-notion-text">
                         {key}
                       </span>
                     </FieldHintTooltip>
@@ -555,20 +597,20 @@ function BlockContent({
 
                   <div className="relative min-w-0 flex-1">
                     {unsetDir ? (
-                      <div className="flex items-center justify-between rounded border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-200">
+                      <div className="flex items-center justify-between rounded border border-notion-amber-border bg-notion-amber-bg px-2 py-0.5 text-[11px] text-notion-amber">
                         <span>$unset</span>
                         <button
                           type="button"
                           onClick={() => onUpdateFieldAtPath(path, key, '')}
-                          className="text-[10px] underline hover:text-amber-100"
+                          className="text-[10px] underline hover:text-notion-amber"
                         >
                           Вернуть
                         </button>
                       </div>
                     ) : mergeDir ? (
-                      <div className="space-y-1 rounded border border-indigo-500/20 bg-slate-950/70 p-1.5">
+                      <div className="space-y-1 rounded border border-notion-purple-border bg-notion-bg p-1.5">
                         <div className="flex items-center justify-between gap-1.5 text-[11px]">
-                          <span className="flex items-center gap-1 font-medium text-indigo-300">
+                          <span className="flex items-center gap-1 font-medium text-notion-purple">
                             <ListPlus className="h-3 w-3" />
                             $merge
                           </span>
@@ -580,7 +622,7 @@ function BlockContent({
                                 items: mergeDir.items,
                               })
                             }
-                            className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-100"
+                            className="rounded border border-notion-border-strong bg-notion-subtle px-1.5 py-0.5 text-[11px] text-notion-text"
                           >
                             <option value="append">append</option>
                             <option value="replace">replace</option>
@@ -601,7 +643,7 @@ function BlockContent({
                                     items: nextItems,
                                   });
                                 }}
-                                className="flex-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-xs text-slate-100"
+                                className="flex-1 rounded border border-notion-border-strong bg-notion-elevated px-1.5 py-0.5 font-mono text-xs text-notion-text"
                               />
                               <button
                                 type="button"
@@ -611,7 +653,7 @@ function BlockContent({
                                     items: mergeDir.items.filter((_, i) => i !== idx),
                                   })
                                 }
-                                className="rounded p-0.5 text-slate-500 hover:text-rose-400"
+                                className="rounded p-0.5 text-notion-muted hover:text-notion-red"
                               >
                                 <Trash2 className="h-3 w-3" />
                               </button>
@@ -625,14 +667,14 @@ function BlockContent({
                                 items: [...mergeDir.items, ''],
                               })
                             }
-                            className="inline-flex items-center gap-1 text-[10px] text-indigo-300 hover:text-indigo-200"
+                            className="inline-flex items-center gap-1 text-[10px] text-notion-purple hover:text-notion-purple"
                           >
                             <Plus className="h-2.5 w-2.5" /> Добавить
                           </button>
                         </div>
                       </div>
                     ) : plainArr ? (
-                      <div className="space-y-1 rounded border border-slate-800 bg-slate-950/70 p-1.5">
+                      <div className="space-y-1 rounded border border-notion-border bg-notion-bg p-1.5">
                         {plainArr.map((item, idx) => (
                           <div key={idx} className="flex items-center gap-1">
                             <input
@@ -643,7 +685,7 @@ function BlockContent({
                                 nextArr[idx] = e.target.value;
                                 onUpdateFieldAtPath(path, key, nextArr);
                               }}
-                              className="flex-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-xs text-slate-100"
+                              className="flex-1 rounded border border-notion-border-strong bg-notion-elevated px-1.5 py-0.5 font-mono text-xs text-notion-text"
                             />
                             <button
                               type="button"
@@ -654,7 +696,7 @@ function BlockContent({
                                   plainArr.filter((_, i) => i !== idx),
                                 )
                               }
-                              className="rounded p-0.5 text-slate-500 hover:text-rose-400"
+                              className="rounded p-0.5 text-notion-muted hover:text-notion-red"
                             >
                               <Trash2 className="h-3 w-3" />
                             </button>
@@ -663,7 +705,7 @@ function BlockContent({
                         <button
                           type="button"
                           onClick={() => onUpdateFieldAtPath(path, key, [...plainArr, ''])}
-                          className="inline-flex items-center gap-1 text-[10px] text-indigo-300 hover:text-indigo-200"
+                          className="inline-flex items-center gap-1 text-[10px] text-notion-purple hover:text-notion-purple"
                         >
                           <Plus className="h-2.5 w-2.5" /> Добавить
                         </button>
@@ -682,11 +724,14 @@ function BlockContent({
                       <button
                         type="button"
                         title="Вставить переменную"
-                        onClick={() => setOpenVarField((prev) => (prev === key ? null : key))}
+                        onClick={() => {
+                          setVarQuery('');
+                          setOpenVarField((prev) => (prev === key ? null : key));
+                        }}
                         className={`rounded border px-1.5 py-0.5 font-mono text-[10px] leading-tight transition ${
                           openVarField === key
-                            ? 'border-indigo-500 bg-indigo-600/25 text-indigo-200'
-                            : 'border-slate-700 bg-slate-800 text-indigo-300 hover:bg-slate-700'
+                            ? 'border-notion-purple-border bg-notion-purple-bg text-notion-purple'
+                            : 'border-notion-border-strong bg-notion-subtle text-notion-purple hover:bg-notion-active'
                         }`}
                       >
                         {'{{ }}'}
@@ -696,7 +741,7 @@ function BlockContent({
                       <button
                         type="button"
                         onClick={() => onUpdateFieldAtPath(path, key, { $unset: true })}
-                        className="rounded bg-slate-800 px-1 py-0.5 text-[9px] text-amber-300 hover:bg-slate-700"
+                        className="rounded bg-notion-subtle px-1 py-0.5 text-[9px] text-notion-amber hover:bg-notion-active"
                       >
                         $unset
                       </button>
@@ -705,37 +750,49 @@ function BlockContent({
                       type="button"
                       onClick={() => onDeleteFieldAtPath(path, key)}
                       title="Удалить поле"
-                      className="rounded p-1 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
+                      className="rounded p-1 text-notion-muted hover:bg-notion-red-bg hover:text-notion-red"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>
                   </div>
 
                   {openVarField === key && !unsetDir && !mergeDir && !plainArr && (
-                    <div className="absolute right-0 top-full z-30 mt-1 w-64 rounded-lg border border-slate-700 bg-slate-900 p-1.5 shadow-2xl">
-                      <div className="mb-1 flex items-center justify-between px-2 py-0.5 text-[10px] text-slate-400">
+                    <div className="absolute right-0 top-full z-30 mt-1 w-[min(18rem,100%)] rounded-lg border border-notion-border-strong bg-notion-elevated p-1.5 shadow-xl">
+                      <div className="mb-1 flex items-center justify-between px-2 py-0.5 text-[10px] text-notion-secondary">
                         <span>Переменные</span>
                         <button
                           type="button"
-                          onClick={() => setOpenVarField(null)}
-                          className="text-slate-500 hover:text-slate-200"
+                          onClick={() => {
+                            setOpenVarField(null);
+                            setVarQuery('');
+                          }}
+                          className="text-notion-muted hover:text-notion-text"
                         >
                           ✕
                         </button>
                       </div>
-                      <div className="max-h-56 overflow-y-auto space-y-2">
-                        {loopVars.length > 0 && (
+                      <div className="mb-1.5 px-1">
+                        <input
+                          type="text"
+                          value={varQuery}
+                          onChange={(e) => setVarQuery(e.target.value)}
+                          placeholder="Поиск переменной..."
+                          className="w-full rounded border border-notion-border-strong bg-notion-bg px-2 py-1 text-[11px] text-notion-text placeholder:text-notion-muted focus:border-notion-accent focus:outline-none"
+                        />
+                      </div>
+                      <div className="max-h-64 overflow-y-auto space-y-2">
+                        {filteredLoopVars.length > 0 && (
                           <div>
-                            <div className="px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                            <div className="px-2 py-0.5 text-[10px] font-semibold text-notion-amber">
                               Переменные цикла ({repeatSource})
                             </div>
                             <ul className="space-y-0.5">
-                              {loopVars.map((v) => (
+                              {filteredLoopVars.map((v) => (
                                 <li key={v}>
                                   <button
                                     type="button"
                                     onClick={() => insertVarIntoField(key, v)}
-                                    className="w-full rounded px-2 py-1 text-left font-mono text-[11px] text-amber-200 hover:bg-slate-800"
+                                    className="w-full rounded px-2 py-1 text-left font-mono text-[11px] text-notion-amber hover:bg-notion-hover"
                                   >
                                     {`{{${v}}}`}
                                   </button>
@@ -744,31 +801,88 @@ function BlockContent({
                             </ul>
                           </div>
                         )}
-                        <div>
-                          <div className="px-2 py-0.5 text-[10px] font-semibold text-slate-400">
-                            Переменные проекта
+                        {filteredDiscoveryGroups.map((group) => {
+                          const headerClass =
+                            group.source === 'wordpress'
+                              ? 'text-notion-blue'
+                              : group.source === 'woocommerce'
+                                ? 'text-notion-green'
+                                : group.source === 'acf'
+                                  ? 'text-notion-purple'
+                                  : 'text-notion-purple';
+                          const keyClass =
+                            group.source === 'wordpress'
+                              ? 'text-notion-blue'
+                              : group.source === 'woocommerce'
+                                ? 'text-notion-green'
+                                : group.source === 'acf'
+                                  ? 'text-notion-purple'
+                                  : 'text-notion-purple';
+                          return (
+                            <div key={group.source}>
+                              <div className={`px-2 py-0.5 text-[10px] font-semibold ${headerClass}`}>
+                                {group.label}
+                              </div>
+                              <ul className="space-y-0.5">
+                                {group.fields.map((field) => (
+                                  <li key={field.key}>
+                                    <button
+                                      type="button"
+                                      onClick={() => insertVarIntoField(key, field.key)}
+                                      className="w-full rounded px-2 py-1 text-left hover:bg-notion-hover"
+                                    >
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className={`truncate font-mono text-[11px] ${keyClass}`}>
+                                          {`{{${field.key}}}`}
+                                        </span>
+                                        <span className="shrink-0 rounded bg-notion-subtle px-1 py-px font-mono text-[9px] text-notion-secondary">
+                                          {field.value_type}
+                                        </span>
+                                      </div>
+                                      <div className="truncate text-[10px] text-notion-secondary">
+                                        {field.label}
+                                      </div>
+                                    </button>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          );
+                        })}
+                        {projectVariables.length > 0 && (
+                          <div>
+                            <div className="px-2 py-0.5 text-[10px] font-semibold text-notion-secondary">
+                              Переменные проекта
+                            </div>
+                            <ul className="space-y-0.5">
+                              {projectVariables.map((v) => (
+                                <li key={v}>
+                                  <button
+                                    type="button"
+                                    onClick={() => insertVarIntoField(key, v)}
+                                    className="w-full rounded px-2 py-1 text-left font-mono text-[11px] text-notion-purple hover:bg-notion-hover"
+                                  >
+                                    {`{{${v}}}`}
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
                           </div>
-                          <ul className="space-y-0.5">
-                            {availableVariables.map((v) => (
-                              <li key={v}>
-                                <button
-                                  type="button"
-                                  onClick={() => insertVarIntoField(key, v)}
-                                  className="w-full rounded px-2 py-1 text-left font-mono text-[11px] text-indigo-300 hover:bg-slate-800"
-                                >
-                                  {`{{${v}}}`}
-                                </button>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
+                        )}
+                        {filteredLoopVars.length === 0 &&
+                          filteredDiscoveryGroups.length === 0 &&
+                          projectVariables.length === 0 && (
+                            <div className="px-2 py-2 text-center text-[11px] text-notion-muted">
+                              Переменные не найдены
+                            </div>
+                          )}
                       </div>
                     </div>
                   )}
                 </div>
 
                 {compiledPreview !== null && compiledPreview !== rawStr && (
-                  <div className="mt-0.5 truncate pl-[118px] pr-10 font-mono text-[10px] leading-tight text-emerald-400/85 sm:pl-[134px]">
+                  <div className="mt-0.5 truncate pl-[118px] pr-10 font-mono text-[10px] leading-tight text-notion-green sm:pl-[134px]">
                     → {compiledPreview}
                   </div>
                 )}
@@ -812,6 +926,7 @@ function BlockContent({
                     allEntities={allEntities}
                     availableVariables={availableVariables}
                     arrayVariables={arrayVariables}
+                    discovery={discovery}
                     compiledJsonLd={compiledJsonLd}
                     onToggleCollapse={onToggleCollapse}
                     onSelectPath={onSelectPath}
@@ -846,6 +961,7 @@ function BlockContent({
                 allEntities={allEntities}
                 availableVariables={availableVariables}
                 arrayVariables={arrayVariables}
+                discovery={discovery}
                 compiledJsonLd={compiledJsonLd}
                 onToggleCollapse={onToggleCollapse}
                 onSelectPath={onSelectPath}
@@ -880,6 +996,7 @@ interface NestedBlockCardProps {
   allEntities: EntityRefOption[];
   availableVariables: string[];
   arrayVariables: ArrayVariableInfo[];
+  discovery?: ConnectorDiscovery | null;
   compiledJsonLd: Record<string, unknown> | undefined;
   onToggleCollapse: (key: string) => void;
   onSelectPath: (path: BlockPath) => void;
@@ -911,6 +1028,7 @@ function NestedBlockCard({
   allEntities,
   availableVariables,
   arrayVariables,
+  discovery,
   compiledJsonLd,
   onToggleCollapse,
   onSelectPath,
@@ -961,17 +1079,17 @@ function NestedBlockCard({
       : `${Object.keys(value).filter((k) => !k.startsWith('@') && !k.startsWith('$')).length} пол.`;
 
   const borderTheme = isIdRef
-    ? 'border-sky-500/30 bg-sky-500/5'
+    ? 'border-notion-blue-border bg-notion-blue-bg'
     : isRepeat
-      ? 'border-amber-500/30 bg-amber-500/5'
-      : 'border-emerald-500/25 bg-slate-900/70';
+      ? 'border-notion-amber-border bg-notion-amber-bg'
+      : 'border-notion-green-border bg-notion-elevated';
 
   if (isIdRef) {
     return (
       <div
         data-block-key={key}
-        className={`rounded-md border border-sky-500/25 bg-sky-500/5 px-2 py-1 transition ${
-          isSelected ? 'ring-1 ring-indigo-500/70' : ''
+        className={`rounded-md border border-notion-blue-border bg-notion-blue-bg px-2 py-1 transition ${
+          isSelected ? 'ring-1 ring-notion-purple-border' : ''
         }`}
       >
         <div className="flex items-center gap-1.5">
@@ -980,14 +1098,14 @@ function NestedBlockCard({
               title="Ссылка @id на существующий Элемент графа (без дублирования полей)"
               className="shrink-0"
             >
-              <Link2 className="h-3 w-3 text-sky-400" />
+              <Link2 className="h-3 w-3 text-notion-blue" />
             </span>
             <FieldHintTooltip
               fieldKey={fieldKey}
               schemaType={parentSchemaType}
               ranges={vocab?.properties[fieldKey]?.ranges}
             >
-              <span className="truncate font-mono text-[11px] font-semibold text-slate-100">
+              <span className="truncate font-mono text-[11px] font-semibold text-notion-text">
                 {fieldKey}
               </span>
             </FieldHintTooltip>
@@ -1000,7 +1118,7 @@ function NestedBlockCard({
                 value={value['@id']}
                 onChange={(e) => onUpdateMetaAtPath(path, { targetId: e.target.value })}
                 placeholder="{{site.url}}/#entity"
-                className="w-full rounded border border-sky-500/50 bg-slate-950/90 px-2 py-0.5 font-mono text-xs text-slate-100 focus:border-sky-400 focus:outline-none"
+                className="w-full rounded border border-notion-blue-border bg-notion-bg px-2 py-0.5 font-mono text-xs text-notion-text focus:border-notion-blue-border focus:outline-none"
               />
             ) : (
               <select
@@ -1010,7 +1128,7 @@ function NestedBlockCard({
                     onUpdateMetaAtPath(path, { targetId: e.target.value });
                   }
                 }}
-                className="w-full min-w-0 max-w-full truncate rounded border border-slate-700/80 bg-slate-950/90 px-2 py-0.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                className="w-full min-w-0 max-w-full truncate rounded border border-notion-border-strong bg-notion-bg px-2 py-0.5 text-xs text-notion-text focus:border-notion-accent focus:outline-none"
               >
                 <option value="">— Выберите Элемент графа —</option>
                 {allEntities.map((ent) => (
@@ -1029,8 +1147,8 @@ function NestedBlockCard({
               title="Указать @id вручную"
               className={`rounded p-1 transition ${
                 manualIdMode
-                  ? 'bg-sky-500/20 text-sky-300'
-                  : 'text-slate-500 hover:bg-slate-800 hover:text-slate-200'
+                  ? 'bg-notion-blue-bg text-notion-blue'
+                  : 'text-notion-muted hover:bg-notion-hover hover:text-notion-text'
               }`}
             >
               <Pencil className="h-3 w-3" />
@@ -1040,7 +1158,7 @@ function NestedBlockCard({
                 type="button"
                 onClick={() => onJumpToIdRef(value['@id'])}
                 title={`Перейти к ${linkedEntity.schemaType} (${linkedEntity.layer})`}
-                className="inline-flex items-center gap-0.5 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-300 hover:bg-sky-500/25"
+                className="inline-flex items-center gap-0.5 rounded bg-notion-blue-bg px-1.5 py-0.5 text-[10px] font-medium text-notion-blue hover:bg-notion-blue-bg"
               >
                 <ArrowUpRight className="h-3 w-3" />
               </button>
@@ -1049,7 +1167,7 @@ function NestedBlockCard({
               type="button"
               onClick={() => onDeleteBlock(path)}
               title="Удалить ссылку"
-              className="rounded p-1 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
+              className="rounded p-1 text-notion-muted hover:bg-notion-red-bg hover:text-notion-red"
             >
               <Trash2 className="h-3 w-3" />
             </button>
@@ -1063,7 +1181,7 @@ function NestedBlockCard({
     <div
       data-block-key={key}
       className={`rounded-md border transition ${borderTheme} ${
-        isSelected ? 'ring-1 ring-indigo-500/70' : ''
+        isSelected ? 'ring-1 ring-notion-purple-border' : ''
       }`}
     >
       {/* Card Header */}
@@ -1073,29 +1191,29 @@ function NestedBlockCard({
       >
         <div className="flex min-w-0 items-center gap-1.5">
           {isCollapsed ? (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-notion-secondary" />
           ) : (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-notion-secondary" />
           )}
           {isRepeat ? (
-            <Repeat className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <Repeat className="h-3.5 w-3.5 shrink-0 text-notion-amber" />
           ) : (
-            <Braces className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+            <Braces className="h-3.5 w-3.5 shrink-0 text-notion-green" />
           )}
           <FieldHintTooltip
             fieldKey={fieldKey}
             schemaType={parentSchemaType}
             ranges={vocab?.properties[fieldKey]?.ranges}
           >
-            <span className="font-mono text-xs font-semibold text-slate-100">{fieldKey}</span>
+            <span className="font-mono text-xs font-semibold text-notion-text">{fieldKey}</span>
           </FieldHintTooltip>
           {childSchemaType && (
-            <span className="rounded bg-slate-800 px-1 py-px text-[9px] text-slate-300">
+            <span className="rounded bg-notion-subtle px-1 py-px text-[9px] text-notion-secondary">
               {isRepeat ? `$repeat → ${childSchemaType}` : childSchemaType}
             </span>
           )}
           {isCollapsed && (
-            <span className="truncate text-[11px] text-slate-400">{summaryText}</span>
+            <span className="truncate text-[11px] text-notion-secondary">{summaryText}</span>
           )}
         </div>
 
@@ -1104,7 +1222,7 @@ function NestedBlockCard({
             type="button"
             onClick={() => onDeleteBlock(path)}
             title="Удалить вложенный блок"
-            className="rounded p-1 text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
+            className="rounded p-1 text-notion-muted hover:bg-notion-red-bg hover:text-notion-red"
           >
             <Trash2 className="h-3 w-3" />
           </button>
@@ -1113,12 +1231,12 @@ function NestedBlockCard({
 
       {/* Card Body */}
       {!isCollapsed && (
-        <div className="border-t border-slate-800/70 px-2 py-1.5 space-y-1.5">
+        <div className="border-t border-notion-border px-2 py-1.5 space-y-1.5">
           {isRepeat ? (
             <div className="space-y-1.5">
               <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
                 <label className="block text-xs">
-                  <span className="mb-0.5 block text-[10px] text-slate-400">
+                  <span className="mb-0.5 block text-[10px] text-notion-secondary">
                     Источник массива {repeatArrayInfo ? `(${repeatArrayInfo.count} эл.)` : ''}
                   </span>
                   {arrayVariables.length > 0 ? (
@@ -1131,7 +1249,7 @@ function NestedBlockCard({
                           onUpdateMetaAtPath(path, { source: e.target.value });
                         }
                       }}
-                      className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-slate-100"
+                      className="w-full rounded border border-notion-border-strong bg-notion-bg px-1.5 py-0.5 font-mono text-[11px] text-notion-text"
                     >
                       {arrayVariables.map((a) => (
                         <option key={a.key} value={a.key}>
@@ -1147,23 +1265,23 @@ function NestedBlockCard({
                       type="text"
                       value={repeatSrc}
                       onChange={(e) => onUpdateMetaAtPath(path, { source: e.target.value })}
-                      className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-slate-100"
+                      className="w-full rounded border border-notion-border-strong bg-notion-bg px-1.5 py-0.5 font-mono text-[11px] text-notion-text"
                     />
                   )}
                 </label>
 
                 <label className="block text-xs">
-                  <span className="mb-0.5 block text-[10px] text-slate-400">Шаблон @type</span>
+                  <span className="mb-0.5 block text-[10px] text-notion-secondary">Шаблон @type</span>
                   <input
                     type="text"
                     value={childSchemaType ?? ''}
                     onChange={(e) => onUpdateMetaAtPath(path, { '@type': e.target.value })}
-                    className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] text-slate-100"
+                    className="w-full rounded border border-notion-border-strong bg-notion-bg px-1.5 py-0.5 font-mono text-[11px] text-notion-text"
                   />
                 </label>
 
                 <label className="block text-xs">
-                  <span className="mb-0.5 block text-[10px] text-slate-400">Битый элемент</span>
+                  <span className="mb-0.5 block text-[10px] text-notion-secondary">Битый элемент</span>
                   <select
                     value={repeatOnInvalid}
                     onChange={(e) =>
@@ -1171,7 +1289,7 @@ function NestedBlockCard({
                         onInvalid: e.target.value as 'skip_warn' | 'fail',
                       })
                     }
-                    className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[11px] text-slate-100"
+                    className="w-full rounded border border-notion-border-strong bg-notion-bg px-1.5 py-0.5 text-[11px] text-notion-text"
                   >
                     <option value="skip_warn">skip_warn (пропустить)</option>
                     <option value="fail">fail (блокировать)</option>
@@ -1194,6 +1312,7 @@ function NestedBlockCard({
                 allEntities={allEntities}
                 availableVariables={availableVariables}
                 arrayVariables={arrayVariables}
+                discovery={discovery}
                 compiledJsonLd={compiledJsonLd}
                 onToggleCollapse={onToggleCollapse}
                 onSelectPath={onSelectPath}
@@ -1221,6 +1340,7 @@ function NestedBlockCard({
               allEntities={allEntities}
               availableVariables={availableVariables}
               arrayVariables={arrayVariables}
+              discovery={discovery}
               compiledJsonLd={compiledJsonLd}
               onToggleCollapse={onToggleCollapse}
               onSelectPath={onSelectPath}
@@ -1248,6 +1368,7 @@ export function PropertyInspector({
   allEntities,
   availableVariables,
   arrayVariables,
+  discovery,
   compiledJsonLd,
   onSelectPath,
   onUpdateFieldAtPath,
@@ -1292,7 +1413,7 @@ export function PropertyInspector({
 
   if (!rootNode) {
     return (
-      <div className="flex h-full items-center justify-center p-6 text-xs text-slate-500">
+      <div className="flex h-full items-center justify-center p-6 text-xs text-notion-muted">
         Выберите Элемент в «Иерархии блоков» слева.
       </div>
     );
@@ -1326,22 +1447,23 @@ export function PropertyInspector({
   };
 
   return (
-    <div ref={containerRef} className="flex h-full flex-col overflow-y-auto p-2.5 space-y-2">
-      {/* Root Element Header */}
-      <section className="rounded-lg border border-slate-800 bg-slate-900/60 px-2.5 py-1.5 space-y-2">
+    <div ref={containerRef} className="h-full overflow-y-auto bg-notion-bg">
+      <div className="mx-auto max-w-4xl space-y-4 px-4 py-4 xl:px-6">
+      {/* Root Element Header (Notion Page Header) */}
+      <section className="space-y-2 border-b border-notion-border pb-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] uppercase text-indigo-300">
+            <span className="rounded bg-notion-purple-bg px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase text-notion-purple">
               {layerKey}
             </span>
-            <h2 className="text-sm font-semibold text-slate-100">{rootLabel}</h2>
+            <h2 className="text-lg font-semibold tracking-tight text-notion-text">{rootLabel}</h2>
             {rootNode['@id'] && (
-              <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+              <span className="rounded bg-notion-subtle px-1.5 py-0.5 font-mono text-[10.5px] text-notion-secondary">
                 {rootNode['@id']}
               </span>
             )}
             {rootNode.disabled && (
-              <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300">
+              <span className="rounded bg-notion-red-bg px-1.5 py-0.5 text-[10.5px] font-medium text-notion-red">
                 Отключён
               </span>
             )}
@@ -1352,7 +1474,7 @@ export function PropertyInspector({
               <button
                 type="button"
                 onClick={toggleCollapseAll}
-                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-700"
+                className="inline-flex items-center gap-1 rounded border border-notion-border-strong bg-notion-subtle px-2 py-0.5 text-[11px] text-notion-secondary hover:bg-notion-active"
               >
                 {allCollapsed ? (
                   <>
@@ -1371,7 +1493,7 @@ export function PropertyInspector({
             <button
               type="button"
               onClick={() => setShowAdvancedMeta((v) => !v)}
-              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-notion-secondary hover:bg-notion-hover hover:text-notion-text"
             >
               <Settings2 className="h-3 w-3" />
               Настройки
@@ -1385,14 +1507,14 @@ export function PropertyInspector({
         </div>
 
         {showAdvancedMeta && (
-          <div className="border-t border-slate-800 pt-2 space-y-2">
+          <div className="border-t border-notion-border pt-2 space-y-2">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label className="block text-xs">
-                <span className="mb-1 block text-slate-400">@type</span>
+                <span className="mb-1 block text-notion-secondary">@type</span>
                 <select
                   value={ownType ?? ''}
                   onChange={(e) => onUpdateMetaAtPath(rootPath, { '@type': e.target.value })}
-                  className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-slate-100"
+                  className="w-full rounded border border-notion-border-strong bg-notion-subtle px-2 py-1.5 text-xs text-notion-text"
                 >
                   <option value="">(Наследовать от родителя)</option>
                   {MVP_SCHEMA_TYPES.map((t) => (
@@ -1410,13 +1532,13 @@ export function PropertyInspector({
                 className="block text-xs"
                 title="Уникальный идентификатор узла в JSON-LD графе (например {{page.url}}#product) для связей по @id и слияния слоёв"
               >
-                <span className="mb-1 block text-slate-400">@id</span>
+                <span className="mb-1 block text-notion-secondary">@id</span>
                 <input
                   type="text"
                   value={rootNode['@id'] ?? ''}
                   placeholder="{{page.url}}#entity"
                   onChange={(e) => onUpdateMetaAtPath(rootPath, { '@id': e.target.value })}
-                  className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1.5 font-mono text-xs text-slate-100"
+                  className="w-full rounded border border-notion-border-strong bg-notion-subtle px-2 py-1.5 font-mono text-xs text-notion-text"
                 />
               </label>
 
@@ -1424,23 +1546,23 @@ export function PropertyInspector({
                 className="block text-xs"
                 title="Условие вывода узла: блок попадёт в разметку, только если указанная переменная не пуста"
               >
-                <span className="mb-1 block text-slate-400">$if (условие)</span>
+                <span className="mb-1 block text-notion-secondary">$if (условие)</span>
                 <input
                   type="text"
                   value={rootNode.$if ?? ''}
                   placeholder="acf.faq_items"
                   onChange={(e) => onUpdateMetaAtPath(rootPath, { $if: e.target.value })}
-                  className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1.5 font-mono text-xs text-slate-100"
+                  className="w-full rounded border border-notion-border-strong bg-notion-subtle px-2 py-1.5 font-mono text-xs text-notion-text"
                 />
               </label>
             </div>
 
-            <label className="inline-flex items-center gap-1.5 text-xs text-slate-300">
+            <label className="inline-flex items-center gap-1.5 text-xs text-notion-secondary">
               <input
                 type="checkbox"
                 checked={Boolean(rootNode.disabled)}
                 onChange={(e) => onUpdateMetaAtPath(rootPath, { disabled: e.target.checked })}
-                className="rounded border-slate-600 bg-slate-800 text-indigo-500"
+                className="rounded border-notion-border-strong bg-notion-subtle text-notion-accent"
               />
               Отключён (disabled) на этом уровне
             </label>
@@ -1464,6 +1586,7 @@ export function PropertyInspector({
         allEntities={allEntities}
         availableVariables={availableVariables}
         arrayVariables={arrayVariables}
+        discovery={discovery}
         compiledJsonLd={compiledJsonLd}
         onToggleCollapse={toggleCollapseKey}
         onSelectPath={onSelectPath}
@@ -1474,6 +1597,7 @@ export function PropertyInspector({
         onDeleteBlock={onDeleteBlock}
         onJumpToIdRef={onJumpToIdRef}
       />
+      </div>
     </div>
   );
 }

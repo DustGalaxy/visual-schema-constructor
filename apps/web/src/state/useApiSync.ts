@@ -4,7 +4,9 @@ import {
   createProject,
   createTemplate,
   diffSnapshots,
+  getDiscovery,
   getGlobal,
+  getOverride,
   listEntities,
   listProjects,
   listSnapshots,
@@ -22,7 +24,13 @@ import {
   type TemplateRecord,
   type UrlEntity,
 } from '../api/apiClient';
-import type { BlueprintPreset, GraphDocument, TemplateEntry } from '../domain/types';
+import { replaceHostDeep } from '../domain/presets';
+import type {
+  BlueprintPreset,
+  ConnectorDiscovery,
+  GraphDocument,
+  TemplateEntry,
+} from '../domain/types';
 
 export interface PublishWorkspaceParams {
   presetName: string;
@@ -80,7 +88,11 @@ function dedupeTemplates(records: TemplateRecord[]): TemplateEntry[] {
   const byName = new Map<string, TemplateRecord>();
   for (const rec of records) {
     const prev = byName.get(rec.name);
-    if (!prev || rec.priority >= prev.priority) {
+    if (
+      !prev ||
+      rec.priority > prev.priority ||
+      (rec.priority === prev.priority && rec.updated_at > prev.updated_at)
+    ) {
       byName.set(rec.name, rec);
     }
   }
@@ -115,6 +127,7 @@ export function useApiSync() {
   const [activeLkgSnapshotId, setActiveLkgSnapshotId] = useState<string | null>(null);
   const [lastPublish, setLastPublish] = useState<PublishResponse | null>(null);
   const [diff, setDiff] = useState<SnapshotDiff | null>(null);
+  const [discovery, setDiscovery] = useState<ConnectorDiscovery | null>(null);
 
   const templatePriorityRef = useRef(100);
 
@@ -167,22 +180,33 @@ export function useApiSync() {
           throw new Error(`Проект ${projectId} не найден`);
         }
 
-        const [globalRec, templateRecs, entityList] = await Promise.all([
+        const [globalRec, templateRecs, entityList, discoveryRec] = await Promise.all([
           getGlobal(target.id, target.default_locale),
           listTemplates(target.id),
           listEntities(target.id),
+          getDiscovery(target.id).catch(() => null),
         ]);
 
         setProject(target);
         setCredentials(loadSessionCredentials(target.id));
         setLastPublish(null);
         setEntities(entityList);
+        setDiscovery(discoveryRec);
 
         const firstEntity = entityList[0] ?? null;
         setEntity(firstEntity);
+        templatePriorityRef.current = templateRecs.reduce(
+          (max, t) => Math.max(max, t.priority),
+          100,
+        );
 
+        let overrideRec: Awaited<ReturnType<typeof getOverride>> = null;
         if (firstEntity) {
-          await refreshSnapshotsAndDiff(target.id, firstEntity.id);
+          const [, fetchedOverride] = await Promise.all([
+            refreshSnapshotsAndDiff(target.id, firstEntity.id),
+            getOverride(target.id, firstEntity.id),
+          ]);
+          overrideRec = fetchedOverride;
         } else {
           setSnapshots([]);
           setActiveLkgSnapshotId(null);
@@ -193,6 +217,7 @@ export function useApiSync() {
           project: target,
           globalDoc: globalRec?.graph_ir ?? { ir_version: 1, nodes: [] },
           templates: dedupeTemplates(templateRecs),
+          overrideDoc: overrideRec?.override_ir ?? { ir_version: 1, nodes: [] },
           variables:
             firstEntity?.variables_mirror && Object.keys(firstEntity.variables_mirror).length > 0
               ? firstEntity.variables_mirror
@@ -226,8 +251,11 @@ export function useApiSync() {
         });
 
         const bp = input.blueprint;
-        const globalDoc: GraphDocument = bp ? bp.global : { ir_version: 1, nodes: [] };
-        const templates: TemplateEntry[] = bp
+        const targetHost = created.project.allowed_host;
+        const globalDoc: GraphDocument = bp
+          ? replaceHostDeep(bp.global, bp.baseHost, targetHost)
+          : { ir_version: 1, nodes: [] };
+        const rawTemplates: TemplateEntry[] = bp
           ? bp.templates && bp.templates.length > 0
             ? bp.templates
             : [
@@ -246,11 +274,19 @@ export function useApiSync() {
                 doc: { ir_version: 1, nodes: [] },
               },
             ];
-        const overrideDoc: GraphDocument = bp ? bp.overrideDoc : { ir_version: 1, nodes: [] };
+        const templates: TemplateEntry[] = bp
+          ? replaceHostDeep(rawTemplates, bp.baseHost, targetHost)
+          : rawTemplates;
+        const overrideDoc: GraphDocument = bp
+          ? replaceHostDeep(bp.overrideDoc, bp.baseHost, targetHost)
+          : { ir_version: 1, nodes: [] };
         const variables: Record<string, unknown> = bp
-          ? { ...bp.variables, 'site.url': `https://${created.project.allowed_host}` }
+          ? {
+              ...replaceHostDeep(bp.variables, bp.baseHost, targetHost),
+              'site.url': `https://${targetHost}`,
+            }
           : {
-              'site.url': `https://${created.project.allowed_host}`,
+              'site.url': `https://${targetHost}`,
               'page.url': '/',
             };
 
@@ -263,11 +299,12 @@ export function useApiSync() {
           const tpl = templates[i];
           await createTemplate(created.project.id, {
             name: tpl.name,
-            match_rules: { entity_type: 'page', rule: tpl.matchRule },
+            match_rules: { entity_type: extractEntityType(tpl.matchRule), rule: tpl.matchRule },
             priority: 100 + i,
             graph_ir: tpl.doc,
           });
         }
+        templatePriorityRef.current = 100 + templates.length;
 
         const rawPageUrl =
           typeof variables['page.url'] === 'string' && variables['page.url'].trim()
@@ -281,7 +318,7 @@ export function useApiSync() {
         const savedEntity = await upsertEntity(created.project.id, {
           source_id: 'wp:post:101',
           canonical_url: canonicalUrl,
-          entity_type: 'page',
+          entity_type: extractEntityType(templates[0]?.matchRule),
           locale: created.project.default_locale,
           is_paginated: bp?.isPaginated ?? false,
           variables_mirror: variables,
@@ -302,6 +339,7 @@ export function useApiSync() {
         setActiveLkgSnapshotId(null);
         setLastPublish(null);
         setDiff(null);
+        setDiscovery(null);
         setApiOnline(true);
 
         return {
@@ -355,7 +393,13 @@ export function useApiSync() {
           variables: {},
         });
 
-        templatePriorityRef.current += 1;
+        const existingTemplates = await listTemplates(targetProject.id);
+        const maxPriority = existingTemplates.reduce(
+          (max, t) => Math.max(max, t.priority),
+          templatePriorityRef.current,
+        );
+        const nextPriority = maxPriority + 1;
+        templatePriorityRef.current = nextPriority;
         const resolvedEntityType = entity?.entity_type ?? extractEntityType(params.matchRule);
         await createTemplate(targetProject.id, {
           name: params.presetName,
@@ -363,7 +407,7 @@ export function useApiSync() {
             entity_type: resolvedEntityType,
             ...(params.matchRule ? { rule: params.matchRule } : {}),
           },
-          priority: templatePriorityRef.current,
+          priority: nextPriority,
           graph_ir: params.templateDoc,
         });
 
@@ -410,14 +454,22 @@ export function useApiSync() {
   );
 
   const selectEntity = useCallback(
-    async (entityId: string): Promise<UrlEntity | null> => {
+    async (
+      entityId: string,
+    ): Promise<{ entity: UrlEntity; overrideDoc: GraphDocument } | null> => {
       if (!project) return null;
       const target = entities.find((e) => e.id === entityId) ?? null;
       if (!target) return null;
       setEntity(target);
       setLastPublish(null);
-      await refreshSnapshotsAndDiff(project.id, target.id);
-      return target;
+      const [, overrideRec] = await Promise.all([
+        refreshSnapshotsAndDiff(project.id, target.id),
+        getOverride(project.id, target.id),
+      ]);
+      return {
+        entity: target,
+        overrideDoc: overrideRec?.override_ir ?? { ir_version: 1, nodes: [] },
+      };
     },
     [entities, project, refreshSnapshotsAndDiff],
   );
@@ -471,6 +523,18 @@ export function useApiSync() {
     }
   }, [project]);
 
+  const refreshDiscovery = useCallback(async () => {
+    if (!project) return null;
+    try {
+      const res = await getDiscovery(project.id);
+      setDiscovery(res);
+      return res;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return null;
+    }
+  }, [project]);
+
   const activeLkgVersion =
     snapshots.find((s) => s.id === activeLkgSnapshotId)?.version ?? null;
 
@@ -488,7 +552,9 @@ export function useApiSync() {
     activeLkgVersion,
     lastPublish,
     diff,
+    discovery,
     refreshHealth,
+    refreshDiscovery,
     loadProject,
     selectEntity,
     createProjectFromBlueprint,

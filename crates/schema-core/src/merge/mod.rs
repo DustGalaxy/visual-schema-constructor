@@ -482,7 +482,7 @@ fn normalize_field_value(
             }
             val
         }
-        "url" | "embedUrl" | "@id" => {
+        "url" | "embedUrl" | "@id" | "logo" | "image" => {
             if let Value::String(ref s) = val {
                 if let Ok(norm) = normalize_url_with_base(s, base_host) {
                     return Value::String(norm.into_inner());
@@ -673,5 +673,50 @@ mod tests {
         assert_eq!(steps[0]["position"], 1);
         assert_eq!(steps[1]["position"], 2);
         assert_eq!(merged.compile_diagnostics().len(), 1);
+    }
+
+    #[test]
+    fn trailing_slash_site_url_does_not_produce_double_slashes() {
+        let global: GraphDocument = serde_json::from_value(json!({
+            "ir_version": 1,
+            "nodes": [{
+                "id": "node_org",
+                "@id": "{{site.url}}/#organization",
+                "@type": "Organization",
+                "fields": {
+                    "name": "Agency Commerce",
+                    "url": "{{site.url}}/",
+                    "logo": "{{site.url}}/assets/logo.png",
+                    "image": "{{site.url}}//uploads/hero.png"
+                }
+            }]
+        }))
+        .unwrap();
+
+        let vars = json!({
+            "site.url": "https://shop.example.com/"
+        })
+        .as_object()
+        .cloned()
+        .unwrap();
+
+        let merged = (RawLayers {
+            global: Some(global),
+            template: None,
+            override_doc: None,
+            variables: vars,
+            base_host: Some(AllowedHost::try_new("shop.example.com").unwrap()),
+            is_paginated: false,
+            previous_price: None,
+        })
+        .merge();
+
+        let graph = merged.compiled_jsonld()["@graph"].as_array().unwrap();
+        assert_eq!(graph.len(), 1);
+        let org = &graph[0];
+        assert_eq!(org["@id"], "https://shop.example.com/#organization");
+        assert_eq!(org["url"], "https://shop.example.com/");
+        assert_eq!(org["logo"], "https://shop.example.com/assets/logo.png");
+        assert_eq!(org["image"], "https://shop.example.com/uploads/hero.png");
     }
 }

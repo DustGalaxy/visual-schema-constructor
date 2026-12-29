@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { buildLayerBlockTree } from '../domain/blockTree';
 import { getFieldHint } from '../domain/fieldHints';
 import { importJsonLdToNodes } from '../domain/importJsonLd';
-import { BLUEPRINT_PRESETS } from '../domain/presets';
+import { BLUEPRINT_PRESETS, replaceHostDeep } from '../domain/presets';
+import type { ConnectorDiscovery } from '../domain/types';
+import {
+  buildDiscoveryVariableGroups,
+  buildMatchRuleSuggestions,
+  mergeArrayVariablesWithDiscovery,
+} from '../domain/vocabHelpers';
 
 describe('User Scenarios — Frontend Domain Logic', () => {
   it('validates all BLUEPRINT_PRESETS have valid global/template structures and variables', () => {
@@ -163,5 +169,120 @@ describe('User Scenarios — Frontend Domain Logic', () => {
 
     const customFallback = getFieldHint('customProperty', 'Thing', ['Text']);
     expect(hasCyrillic(customFallback.description)).toBe(true);
+  });
+
+  it('replaceHostDeep replaces all blueprint host occurrences across global, templates, overrideDoc, and variables', () => {
+    const ecommercePreset = BLUEPRINT_PRESETS.find((p) => p.id === 'ecommerce-product-faq');
+    expect(ecommercePreset).toBeDefined();
+    if (!ecommercePreset) return;
+
+    const targetHost = 'client-shop.ua';
+    const clonedGlobal = replaceHostDeep(ecommercePreset.global, ecommercePreset.baseHost, targetHost);
+    const clonedTemplates = replaceHostDeep(
+      ecommercePreset.templates ?? [],
+      ecommercePreset.baseHost,
+      targetHost,
+    );
+    const clonedOverride = replaceHostDeep(
+      ecommercePreset.overrideDoc,
+      ecommercePreset.baseHost,
+      targetHost,
+    );
+    const clonedVars = replaceHostDeep(
+      ecommercePreset.variables,
+      ecommercePreset.baseHost,
+      targetHost,
+    );
+
+    const serialized = JSON.stringify({
+      clonedGlobal,
+      clonedTemplates,
+      clonedOverride,
+      clonedVars,
+    });
+    expect(serialized).not.toContain('shop.example.com');
+    expect(clonedTemplates[0].doc.nodes[0].fields.url).toBe(
+      'https://client-shop.ua/products/seo-audit-pro/',
+    );
+    expect(clonedTemplates[1].doc.nodes[0].fields.email).toBe('team@client-shop.ua');
+    expect(clonedVars['wp.featured_image']).toBe('https://client-shop.ua/uploads/audit-pro.webp');
+    expect(clonedVars['site.url']).toBe('https://client-shop.ua');
+    expect(clonedGlobal.nodes[0]['@id']).toBe('{{site.url}}/#organization');
+  });
+
+  it('buildDiscoveryVariableGroups groups WordPress, WooCommerce, and ACF fields and deduplicates keys', () => {
+    const discovery: ConnectorDiscovery = {
+      site_url: 'http://127.0.0.1:8090/',
+      wp_version: '6.7',
+      env_type: 'local',
+      post_types: [],
+      taxonomies: [],
+      updated_at: '2026-12-22T10:00:00Z',
+      fields: [
+        { key: 'acf.faq_items', label: 'FAQ', source: 'acf', value_type: 'array' },
+        { key: 'wc.price', label: 'Цена товара (WC)', source: 'woocommerce', value_type: 'number' },
+        { key: 'wp.post_title', label: 'Заголовок', source: 'wordpress', value_type: 'string' },
+        { key: 'wp.post_title', label: 'Дубликат', source: 'wordpress', value_type: 'string' },
+        { key: 'custom.badge', label: 'Бейдж', source: 'yoast', value_type: 'string' },
+      ],
+    };
+
+    const groups = buildDiscoveryVariableGroups(discovery);
+    expect(groups.map((g) => g.source)).toEqual(['wordpress', 'woocommerce', 'acf', 'yoast']);
+    expect(groups.map((g) => g.label)).toEqual(['WordPress', 'WooCommerce', 'ACF', 'Yoast']);
+    expect(groups[0].fields).toHaveLength(1);
+    expect(groups[0].fields[0].label).toBe('Заголовок');
+    expect(buildDiscoveryVariableGroups(null)).toEqual([]);
+  });
+
+  it('mergeArrayVariablesWithDiscovery appends discovered array fields while preserving existing metadata', () => {
+    const base = [{ key: 'wc.variations', count: 3, itemKeys: ['position', 'index', 'sku'] }];
+    const discovery: ConnectorDiscovery = {
+      site_url: 'http://127.0.0.1:8090/',
+      wp_version: '6.7',
+      env_type: 'local',
+      post_types: [],
+      taxonomies: [],
+      updated_at: '2026-12-22T10:00:00Z',
+      fields: [
+        { key: 'wc.variations', label: 'Вариации', source: 'woocommerce', value_type: 'array' },
+        { key: 'acf.faq_items', label: 'FAQ', source: 'acf', value_type: 'array' },
+        { key: 'wp.post_title', label: 'Заголовок', source: 'wordpress', value_type: 'string' },
+      ],
+    };
+
+    const merged = mergeArrayVariablesWithDiscovery(base, discovery);
+    expect(merged).toEqual([
+      { key: 'acf.faq_items', count: 0, itemKeys: ['position', 'index'] },
+      { key: 'wc.variations', count: 3, itemKeys: ['position', 'index', 'sku'] },
+    ]);
+  });
+
+  it('buildMatchRuleSuggestions excludes attachment post type and emits post_type/taxonomy rules', () => {
+    const discovery: ConnectorDiscovery = {
+      site_url: 'http://127.0.0.1:8090/',
+      wp_version: '6.7',
+      env_type: 'local',
+      updated_at: '2026-12-22T10:00:00Z',
+      post_types: [
+        { slug: 'post', label: 'Записи', has_archive: false },
+        { slug: 'attachment', label: 'Медиафайлы', has_archive: false },
+        { slug: 'product', label: 'Товары', has_archive: true },
+        { slug: 'product', label: 'Товары дубль', has_archive: true },
+      ],
+      taxonomies: [
+        { slug: 'category', label: 'Рубрики', object_types: ['post'] },
+        { slug: 'product_cat', label: 'Категории товаров', object_types: ['product'] },
+      ],
+      fields: [],
+    };
+
+    expect(buildMatchRuleSuggestions(discovery)).toEqual([
+      { rule: 'post_type = post', label: 'Записи', kind: 'post_type', hasArchive: false },
+      { rule: 'post_type = product', label: 'Товары', kind: 'post_type', hasArchive: true },
+      { rule: 'taxonomy = category', label: 'Рубрики', kind: 'taxonomy' },
+      { rule: 'taxonomy = product_cat', label: 'Категории товаров', kind: 'taxonomy' },
+    ]);
+    expect(buildMatchRuleSuggestions(null)).toEqual([]);
   });
 });

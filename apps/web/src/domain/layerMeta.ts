@@ -26,10 +26,10 @@ export const LAYER_META: Record<EditorTab, LayerMeta> = {
     detailedDesc:
       'Общие сущности всего проекта с постоянными @id. Наследуются на все страницы и не дублируются — шаблоны просто ссылаются на них по @id.',
     example: 'Organization с телефоном и логотипом — задаётся один раз и подключается по @id.',
-    badgeClass: 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/35',
-    activeTabClass: 'bg-sky-500/15 text-sky-200 ring-1 ring-sky-500/40',
-    dotClass: 'bg-sky-400',
-    cardBorderClass: 'border-sky-500/30 bg-sky-500/5',
+    badgeClass: 'bg-notion-blue-bg text-notion-blue border border-notion-blue-border',
+    activeTabClass: 'bg-notion-blue-bg text-notion-blue border border-notion-blue-border',
+    dotClass: 'bg-notion-blue',
+    cardBorderClass: 'border-notion-blue-border bg-notion-blue-bg/50',
   },
   template: {
     id: 'template',
@@ -41,10 +41,10 @@ export const LAYER_META: Record<EditorTab, LayerMeta> = {
     detailedDesc:
       'Переиспользуемая структура разметки для всех товаров, статей или услуг. Правка шаблона обновляет сразу все привязанные URL, не затирая ручные Override-поля.',
     example: 'Product + Offer с {{wc.price}} — правка обновляет все товары сразу.',
-    badgeClass: 'bg-indigo-500/15 text-indigo-300 ring-1 ring-indigo-500/35',
-    activeTabClass: 'bg-indigo-600/20 text-indigo-200 ring-1 ring-indigo-500/40',
-    dotClass: 'bg-indigo-400',
-    cardBorderClass: 'border-indigo-500/30 bg-indigo-500/5',
+    badgeClass: 'bg-notion-purple-bg text-notion-purple border border-notion-purple-border',
+    activeTabClass: 'bg-notion-purple-bg text-notion-purple border border-notion-purple-border',
+    dotClass: 'bg-notion-purple',
+    cardBorderClass: 'border-notion-purple-border bg-notion-purple-bg/50',
   },
   override: {
     id: 'override',
@@ -56,10 +56,10 @@ export const LAYER_META: Record<EditorTab, LayerMeta> = {
     detailedDesc:
       'Локальное переопределение полей, добавление узлов (например, FAQPage) или отключение/удаление поля ($unset) на конкретном URL без изменения общего шаблона.',
     example: 'Добавить FAQPage, поменять поле или скрыть его через $unset, не ломая шаблон.',
-    badgeClass: 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/35',
-    activeTabClass: 'bg-amber-500/15 text-amber-200 ring-1 ring-amber-500/40',
-    dotClass: 'bg-amber-400',
-    cardBorderClass: 'border-amber-500/30 bg-amber-500/5',
+    badgeClass: 'bg-notion-amber-bg text-notion-amber border border-notion-amber-border',
+    activeTabClass: 'bg-notion-amber-bg text-notion-amber border border-notion-amber-border',
+    dotClass: 'bg-notion-amber',
+    cardBorderClass: 'border-notion-amber-border bg-notion-amber-bg/50',
   },
   variables: {
     id: 'variables',
@@ -71,9 +71,9 @@ export const LAYER_META: Record<EditorTab, LayerMeta> = {
     detailedDesc:
       'Симуляция реальных данных страницы, которые в продакшене приходят от коннектора (WordPress, WooCommerce, ACF или Edge). Используется для Live Variable Preview.',
     example: 'wp.post_title, wc.price, acf.faq_items — в проде приходят от коннектора.',
-    badgeClass: 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/35',
-    activeTabClass: 'bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-500/40',
-    dotClass: 'bg-emerald-400',
-    cardBorderClass: 'border-emerald-500/30 bg-emerald-500/5',
+    badgeClass: 'bg-notion-green-bg text-notion-green border border-notion-green-border',
+    activeTabClass: 'bg-notion-green-bg text-notion-green border border-notion-green-border',
+    dotClass: 'bg-notion-green',
+    cardBorderClass: 'border-notion-green-border bg-notion-green-bg/50',
   },
 };

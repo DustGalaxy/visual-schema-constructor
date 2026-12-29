@@ -25,6 +25,24 @@ fn sanitize_url(raw: String) -> String {
         let _ = parsed.set_host(Some(&lower_host));
     }
 
+    let path = parsed.path();
+    if path.contains("//") {
+        let mut collapsed = String::with_capacity(path.len());
+        let mut prev_slash = false;
+        for ch in path.chars() {
+            if ch == '/' {
+                if !prev_slash {
+                    collapsed.push('/');
+                    prev_slash = true;
+                }
+            } else {
+                collapsed.push(ch);
+                prev_slash = false;
+            }
+        }
+        parsed.set_path(&collapsed);
+    }
+
     let mut kept_pairs: Vec<(String, String)> = parsed
         .query_pairs()
         .filter(|(k, _)| {
@@ -194,6 +212,16 @@ mod tests {
 
         let u = NormalizedUrl::try_new("HTTP://Example.COM/a?utm_source=x&page=2").unwrap();
         assert_eq!(u.as_ref(), "http://example.com/a?page=2");
+
+        let frag = NormalizedUrl::try_new("https://example.com//#organization").unwrap();
+        assert_eq!(frag.as_ref(), "https://example.com/#organization");
+
+        let root = NormalizedUrl::try_new("https://example.com//").unwrap();
+        assert_eq!(root.as_ref(), "https://example.com/");
+
+        let asset =
+            NormalizedUrl::try_new("https://example.com//assets///logo.png?utm_source=x").unwrap();
+        assert_eq!(asset.as_ref(), "https://example.com/assets/logo.png");
     }
 
     #[test]

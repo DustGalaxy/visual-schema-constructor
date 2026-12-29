@@ -83,14 +83,14 @@ export function ImportJsonLdDialog({ open, onClose, onImport }: ImportJsonLdDial
       aria-labelledby="import-dialog-title"
       {...({ closedby: 'any' } as Record<string, unknown>)}
       onClose={handleCloseEvent}
-      className="m-auto w-full max-w-xl rounded-xl border border-slate-700 bg-slate-900 p-5 text-slate-100 shadow-2xl"
+      className="m-auto w-full max-w-xl rounded-xl border border-notion-border-strong bg-notion-elevated p-5 text-notion-text shadow-2xl"
     >
-      <h1 id="import-dialog-title" className="text-base font-semibold text-slate-100">
+      <h1 id="import-dialog-title" className="text-base font-semibold text-notion-text">
         Импорт JSON-LD в текущий слой
       </h1>
-      <p className="mt-1 text-xs text-slate-400">
-        Вставьте сырой JSON-LD (объект или <code className="text-indigo-300">@graph</code>) или
-        готовый тег <code className="text-indigo-300">&lt;script type="application/ld+json"&gt;</code>.
+      <p className="mt-1 text-xs text-notion-secondary">
+        Вставьте сырой JSON-LD (объект или <code className="text-notion-purple">@graph</code>) или
+        готовый тег <code className="text-notion-purple">&lt;script type="application/ld+json"&gt;</code>.
       </p>
 
       <textarea
@@ -102,25 +102,25 @@ export function ImportJsonLdDialog({ open, onClose, onImport }: ImportJsonLdDial
           setError(null);
         }}
         placeholder='{"@context":"https://schema.org","@type":"Organization","name":"Example","url":"https://example.com"}'
-        className="mt-3 w-full rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+        className="mt-3 w-full rounded-lg border border-notion-border-strong bg-notion-bg p-3 font-mono text-xs text-notion-text focus:border-notion-accent focus:outline-none"
       />
 
       {error && (
-        <p className="mt-2 rounded bg-rose-500/15 px-2.5 py-1.5 text-xs text-rose-300">{error}</p>
+        <p className="mt-2 rounded bg-notion-red-bg px-2.5 py-1.5 text-xs text-notion-red">{error}</p>
       )}
 
       <div className="mt-4 flex justify-end gap-2">
         <button
           type="button"
           onClick={() => dialogRef.current?.close()}
-          className="rounded-md border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+          className="rounded-md border border-notion-border-strong bg-notion-subtle px-3 py-1.5 text-xs font-medium text-notion-text hover:bg-notion-active"
         >
           Отмена
         </button>
         <button
           type="button"
           onClick={handleImport}
-          className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
+          className="rounded-md bg-notion-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-notion-accent-hover"
         >
           Импортировать узлы
         </button>

@@ -802,6 +802,7 @@ export function useSchemaWorkspace() {
       replaceActiveDoc,
       importNodesIntoActiveLayer,
       setVariablesText,
+      setOverrideDoc,
       setBaseHost,
       setIsPaginated,
       setPreviousPrice,

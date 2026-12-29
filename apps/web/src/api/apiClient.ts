@@ -1,4 +1,4 @@
-import type { Diagnostic, GraphDocument } from '../domain/types';
+import type { ConnectorDiscovery, Diagnostic, GraphDocument } from '../domain/types';
 
 export const API_BASE_URL =
   (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.VITE_API_URL ??
@@ -49,6 +49,13 @@ export interface UrlEntity {
   locale: string;
   is_paginated: boolean;
   variables_mirror: Record<string, unknown>;
+  updated_at: string;
+}
+
+export interface UrlOverride {
+  entity_id: string;
+  override_ir: GraphDocument;
+  version: number;
   updated_at: string;
 }
 
@@ -234,6 +241,21 @@ export function upsertOverride(
   });
 }
 
+export async function getOverride(
+  projectId: string,
+  entityId: string,
+): Promise<UrlOverride | null> {
+  const res = await fetch(
+    `${API_BASE_URL}/api/v1/projects/${projectId}/entities/${entityId}/override`,
+    { headers: { 'Content-Type': 'application/json' } },
+  );
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  return (await res.json()) as UrlOverride;
+}
+
 export function publishEntity(projectId: string, entityId: string): Promise<PublishResponse> {
   return request<PublishResponse>(`/api/v1/projects/${projectId}/entities/${entityId}/publish`, {
     method: 'POST',
@@ -268,6 +290,18 @@ export function rollbackEntity(
   });
 }
 
+export async function getDiscovery(projectId: string): Promise<ConnectorDiscovery | null> {
+  const res = await fetch(`${API_BASE_URL}/api/v1/projects/${projectId}/discovery`, {
+    headers: { 'Content-Type': 'application/json' },
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as ConnectorDiscovery | null;
+  return data ?? null;
+}
+
 export interface HttpTraceEntry {
   id: number;
   timestamp: string;
@@ -295,15 +329,7 @@ export interface DevSnapshotSummary {
 
 export interface DevDiscoveryRow {
   project_id: string;
-  discovery: {
-    site_url: string;
-    wp_version: string;
-    env_type: string;
-    post_types: Array<{ slug: string; label: string; has_archive: boolean }>;
-    taxonomies: Array<{ slug: string; label: string; object_types: string[] }>;
-    fields: Array<{ key: string; label: string; source: string; value_type: string }>;
-    updated_at: string;
-  };
+  discovery: ConnectorDiscovery;
 }
 
 export interface DevDbOverview {

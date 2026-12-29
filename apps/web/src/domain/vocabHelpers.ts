@@ -1,6 +1,8 @@
 import type { BlockPath } from './blockTree';
 import {
   COMMON_VARIABLES,
+  type ConnectorDiscovery,
+  type DiscoveredField,
   type GraphDocument,
   type LayerKey,
   type NodeIr,
@@ -177,6 +179,122 @@ export function extractArrayVariables(
     });
   }
   return list.sort((a, b) => a.key.localeCompare(b.key));
+}
+
+export interface DiscoveryVariableGroup {
+  source: string;
+  label: string;
+  fields: DiscoveredField[];
+}
+
+const DISCOVERY_SOURCE_META: Record<string, { label: string; order: number }> = {
+  wordpress: { label: 'WordPress', order: 0 },
+  woocommerce: { label: 'WooCommerce', order: 1 },
+  acf: { label: 'ACF', order: 2 },
+};
+
+export function buildDiscoveryVariableGroups(
+  discovery: ConnectorDiscovery | null,
+): DiscoveryVariableGroup[] {
+  if (!discovery || discovery.fields.length === 0) return [];
+
+  const groups = new Map<string, DiscoveredField[]>();
+  const seenKeys = new Map<string, Set<string>>();
+
+  for (const field of discovery.fields) {
+    const source = (field.source || 'custom').trim().toLowerCase() || 'custom';
+    let list = groups.get(source);
+    let keys = seenKeys.get(source);
+    if (!list || !keys) {
+      list = [];
+      keys = new Set<string>();
+      groups.set(source, list);
+      seenKeys.set(source, keys);
+    }
+    if (keys.has(field.key)) continue;
+    keys.add(field.key);
+    list.push(field);
+  }
+
+  return Array.from(groups.entries())
+    .sort(([a], [b]) => {
+      const orderA = DISCOVERY_SOURCE_META[a]?.order ?? 99;
+      const orderB = DISCOVERY_SOURCE_META[b]?.order ?? 99;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.localeCompare(b);
+    })
+    .map(([source, fields]) => ({
+      source,
+      label:
+        DISCOVERY_SOURCE_META[source]?.label ??
+        `${source.charAt(0).toUpperCase()}${source.slice(1)}`,
+      fields,
+    }));
+}
+
+export function mergeArrayVariablesWithDiscovery(
+  base: ArrayVariableInfo[],
+  discovery: ConnectorDiscovery | null,
+): ArrayVariableInfo[] {
+  const byKey = new Map<string, ArrayVariableInfo>();
+  for (const item of base) {
+    byKey.set(item.key, item);
+  }
+
+  for (const field of discovery?.fields ?? []) {
+    if (field.value_type !== 'array') continue;
+    if (!byKey.has(field.key)) {
+      byKey.set(field.key, {
+        key: field.key,
+        count: 0,
+        itemKeys: ['position', 'index'],
+      });
+    }
+  }
+
+  return Array.from(byKey.values()).sort((a, b) => a.key.localeCompare(b.key));
+}
+
+export interface MatchRuleSuggestion {
+  rule: string;
+  label: string;
+  kind: 'post_type' | 'taxonomy';
+  hasArchive?: boolean;
+}
+
+export function buildMatchRuleSuggestions(
+  discovery: ConnectorDiscovery | null,
+): MatchRuleSuggestion[] {
+  if (!discovery) return [];
+
+  const result: MatchRuleSuggestion[] = [];
+  const seen = new Set<string>();
+
+  for (const pt of discovery.post_types ?? []) {
+    if (pt.slug === 'attachment') continue;
+    const rule = `post_type = ${pt.slug}`;
+    if (seen.has(rule)) continue;
+    seen.add(rule);
+    result.push({
+      rule,
+      label: pt.label || pt.slug,
+      kind: 'post_type',
+      hasArchive: pt.has_archive,
+    });
+  }
+
+  for (const tax of discovery.taxonomies ?? []) {
+    const rule = `taxonomy = ${tax.slug}`;
+    if (seen.has(rule)) continue;
+    seen.add(rule);
+    result.push({
+      rule,
+      label: tax.label || tax.slug,
+      kind: 'taxonomy',
+    });
+  }
+
+  return result;
 }
 
 export function lookupCompiledFieldValue(
