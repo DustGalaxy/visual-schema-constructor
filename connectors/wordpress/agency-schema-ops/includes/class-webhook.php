@@ -23,6 +23,34 @@ final class ASO_Webhook
     public function register(): void
     {
         add_action('rest_api_init', [$this, 'register_routes']);
+        add_action('rest_api_init', [$this, 'register_cors_filter']);
+    }
+
+    public function register_cors_filter(): void
+    {
+        add_filter('rest_pre_serve_request', [$this, 'send_webhook_cors_headers'], 10, 4);
+    }
+
+    /**
+     * Adds scoped CORS headers exclusively for the /schema-ops/v1/webhook route
+     * so standalone browser Control Plane builds can push signed snapshots directly.
+     *
+     * @param bool             $served
+     * @param WP_HTTP_Response $result
+     * @param WP_REST_Request  $request
+     * @param WP_REST_Server   $server
+     * @return bool
+     */
+    public function send_webhook_cors_headers($served, $result, $request, $server)
+    {
+        if ($request instanceof WP_REST_Request && $request->get_route() === '/schema-ops/v1/webhook') {
+            $origin = isset($_SERVER['HTTP_ORIGIN']) ? trim((string) $_SERVER['HTTP_ORIGIN']) : '*';
+            header('Access-Control-Allow-Origin: ' . ($origin !== '' ? $origin : '*'));
+            header('Vary: Origin');
+            header('Access-Control-Allow-Methods: POST, OPTIONS');
+            header('Access-Control-Allow-Headers: Content-Type, X-SchemaOps-Timestamp, X-SchemaOps-Signature');
+        }
+        return $served;
     }
 
     public function register_routes(): void

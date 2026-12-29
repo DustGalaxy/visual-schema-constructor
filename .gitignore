@@ -7,6 +7,8 @@ Cargo.lock
 # WASM
 **/pkg/
 *.wasm
+!apps/web-standalone/src/wasm/pkg/
+!apps/web-standalone/src/wasm/pkg/**
 
 # Node / Frontend
 node_modules/

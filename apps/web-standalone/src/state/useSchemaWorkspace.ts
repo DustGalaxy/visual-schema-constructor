@@ -1,0 +1,811 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  addNestedBlockAtPath,
+  buildLayerBlockTree,
+  deleteBlockAtPath,
+  deleteBlockScalarField,
+  findRepeatSourceForPath,
+  findTargetNodeByIdRef,
+  getBlockTarget,
+  getNestedBlockSuggestions,
+  updateBlockMeta,
+  updateBlockScalarField,
+  type BlockPath,
+  type BlockTarget,
+  type BlockTreeNode,
+} from '../domain/blockTree';
+import { BLUEPRINT_PRESETS } from '../domain/presets';
+import {
+  extractArrayVariables,
+  extractVariableKeys,
+  getPropertiesForType,
+  listAllLinkableEntities,
+  type ArrayVariableInfo,
+  type EntityRefOption,
+} from '../domain/vocabHelpers';
+import type {
+  BlueprintPreset,
+  CompileOutcome,
+  Diagnostic,
+  EditorMode,
+  EditorTab,
+  GraphDocument,
+  LayerKey,
+  NodeIr,
+  RuleSet,
+  SchemaVocab,
+  TemplateEntry,
+} from '../domain/types';
+import {
+  compileAndValidate,
+  getRules,
+  getVocab,
+  initSchemaEngine,
+} from '../engine/schemaEngine';
+
+export interface SchemaWorkspaceState {
+  ready: boolean;
+  wasmError: string | null;
+  vocab: SchemaVocab | null;
+  rules: RuleSet | null;
+  presetId: string;
+  activeTab: EditorTab;
+  editorMode: EditorMode;
+  globalDoc: GraphDocument;
+  templateDoc: GraphDocument;
+  templates: TemplateEntry[];
+  activeTemplate: TemplateEntry;
+  overrideDoc: GraphDocument;
+  variablesText: string;
+  variablesParseError: string | null;
+  baseHost: string;
+  isPaginated: boolean;
+  previousPrice: string;
+  selectedBlockPath: BlockPath | null;
+  activeDoc: GraphDocument;
+  blockTree: BlockTreeNode[];
+  globalTree: BlockTreeNode[];
+  templateTree: BlockTreeNode[];
+  templateTrees: Array<{ template: TemplateEntry; tree: BlockTreeNode[] }>;
+  overrideTree: BlockTreeNode[];
+  pageUrl: string;
+  selectedBlockTarget: BlockTarget | null;
+  allEntities: EntityRefOption[];
+  availableVariables: string[];
+  arrayVariables: ArrayVariableInfo[];
+  activeRepeatSource: string | null;
+  compileOutcome: CompileOutcome | null;
+  compileError: string | null;
+}
+
+function firstNodePath(doc: GraphDocument): BlockPath | null {
+  const first = doc.nodes[0];
+  return first ? { nodeId: first.id, segments: [] } : null;
+}
+
+function resolveInitialTemplates(preset: BlueprintPreset): TemplateEntry[] {
+  if (preset.templates && preset.templates.length > 0) {
+    return preset.templates;
+  }
+  return [
+    {
+      id: `tpl_${preset.id}`,
+      name: preset.name,
+      matchRule: 'post_type = page',
+      doc: preset.template,
+    },
+  ];
+}
+
+export function useSchemaWorkspace() {
+  const initial = BLUEPRINT_PRESETS[0];
+  const initialTemplates = resolveInitialTemplates(initial);
+
+  const [ready, setReady] = useState(false);
+  const [wasmError, setWasmError] = useState<string | null>(null);
+  const [vocab, setVocab] = useState<SchemaVocab | null>(null);
+  const [rules, setRules] = useState<RuleSet | null>(null);
+
+  const [presetId, setPresetId] = useState(initial.id);
+  const [activeTab, setActiveTab] = useState<EditorTab>('template');
+  const [editorMode, setEditorMode] = useState<EditorMode>('inspector');
+
+  const [globalDoc, setGlobalDoc] = useState<GraphDocument>(initial.global);
+  const [templates, setTemplates] = useState<TemplateEntry[]>(initialTemplates);
+  const [activeTemplateId, setActiveTemplateId] = useState<string>(initialTemplates[0].id);
+  const [overrideDoc, setOverrideDoc] = useState<GraphDocument>(initial.overrideDoc);
+  const [variablesText, setVariablesText] = useState(() =>
+    JSON.stringify(initial.variables, null, 2),
+  );
+  const [baseHost, setBaseHost] = useState(initial.baseHost);
+  const [isPaginated, setIsPaginated] = useState(initial.isPaginated);
+  const [previousPrice, setPreviousPrice] = useState(
+    initial.previousPrice !== null ? String(initial.previousPrice) : '',
+  );
+  const [selectedBlockPath, setSelectedBlockPath] = useState<BlockPath | null>(() =>
+    firstNodePath(initial.template),
+  );
+
+  useEffect(() => {
+    let mounted = true;
+    initSchemaEngine()
+      .then(() => {
+        if (!mounted) return;
+        setVocab(getVocab());
+        setRules(getRules());
+        setReady(true);
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        setWasmError(err instanceof Error ? err.message : String(err));
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const { parsedVariables, variablesParseError } = useMemo(() => {
+    try {
+      const parsed: unknown = JSON.parse(variablesText);
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+        return {
+          parsedVariables: {} as Record<string, unknown>,
+          variablesParseError: 'Variables must be a JSON object',
+        };
+      }
+      return {
+        parsedVariables: parsed as Record<string, unknown>,
+        variablesParseError: null,
+      };
+    } catch (err) {
+      return {
+        parsedVariables: {} as Record<string, unknown>,
+        variablesParseError: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }, [variablesText]);
+
+  const activeTemplate = useMemo(
+    () => templates.find((t) => t.id === activeTemplateId) ?? templates[0],
+    [templates, activeTemplateId],
+  );
+  const templateDoc = activeTemplate.doc;
+
+  const setTemplateDoc = useCallback(
+    (updater: (prev: GraphDocument) => GraphDocument) => {
+      setTemplates((prev) =>
+        prev.map((t) => (t.id === activeTemplate.id ? { ...t, doc: updater(t.doc) } : t)),
+      );
+    },
+    [activeTemplate.id],
+  );
+
+  const activeLayerKey: LayerKey = activeTab === 'variables' ? 'template' : activeTab;
+
+  const activeDoc = useMemo(() => {
+    switch (activeLayerKey) {
+      case 'global':
+        return globalDoc;
+      case 'template':
+        return templateDoc;
+      case 'override':
+        return overrideDoc;
+    }
+  }, [activeLayerKey, globalDoc, templateDoc, overrideDoc]);
+
+  const setActiveDoc = useCallback(
+    (updater: (prev: GraphDocument) => GraphDocument) => {
+      switch (activeLayerKey) {
+        case 'global':
+          setGlobalDoc(updater);
+          break;
+        case 'template':
+          setTemplateDoc(updater);
+          break;
+        case 'override':
+          setOverrideDoc(updater);
+          break;
+      }
+    },
+    [activeLayerKey],
+  );
+
+  const { compileOutcome, compileError } = useMemo(() => {
+    if (!ready) {
+      return { compileOutcome: null, compileError: null };
+    }
+    try {
+      const prevNum = previousPrice.trim() ? Number(previousPrice) : null;
+      const outcome = compileAndValidate({
+        global: globalDoc,
+        template: templateDoc,
+        override_doc: overrideDoc,
+        variables: parsedVariables,
+        base_host: baseHost.trim() || null,
+        is_paginated: isPaginated,
+        previous_price: prevNum !== null && !Number.isNaN(prevNum) ? prevNum : null,
+      });
+      return { compileOutcome: outcome, compileError: null };
+    } catch (err) {
+      return {
+        compileOutcome: null,
+        compileError: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }, [
+    ready,
+    globalDoc,
+    templateDoc,
+    overrideDoc,
+    parsedVariables,
+    baseHost,
+    isPaginated,
+    previousPrice,
+  ]);
+
+  const parentDocs = useMemo(() => {
+    if (activeLayerKey === 'override') return [globalDoc, templateDoc];
+    if (activeLayerKey === 'template') return [globalDoc];
+    return [];
+  }, [activeLayerKey, globalDoc, templateDoc]);
+
+  const blockTree = useMemo(
+    () => buildLayerBlockTree(activeDoc, compileOutcome?.diagnostics ?? [], parentDocs),
+    [activeDoc, compileOutcome, parentDocs],
+  );
+
+  const globalTree = useMemo(
+    () => buildLayerBlockTree(globalDoc, compileOutcome?.diagnostics ?? [], []),
+    [globalDoc, compileOutcome],
+  );
+
+  const templateTree = useMemo(
+    () => buildLayerBlockTree(templateDoc, compileOutcome?.diagnostics ?? [], [globalDoc]),
+    [templateDoc, compileOutcome, globalDoc],
+  );
+
+  const templateTrees = useMemo(
+    () =>
+      templates.map((tpl) => ({
+        template: tpl,
+        tree: buildLayerBlockTree(
+          tpl.doc,
+          tpl.id === activeTemplate.id ? (compileOutcome?.diagnostics ?? []) : [],
+          [globalDoc],
+        ),
+      })),
+    [templates, activeTemplate.id, compileOutcome, globalDoc],
+  );
+
+  const overrideTree = useMemo(
+    () =>
+      buildLayerBlockTree(overrideDoc, compileOutcome?.diagnostics ?? [], [globalDoc, templateDoc]),
+    [overrideDoc, compileOutcome, globalDoc, templateDoc],
+  );
+
+  const pageUrl =
+    typeof parsedVariables['page.url'] === 'string' && parsedVariables['page.url'].trim()
+      ? parsedVariables['page.url']
+      : '/';
+
+  const effectivePath = useMemo(() => {
+    if (selectedBlockPath && getBlockTarget(activeDoc, selectedBlockPath)) {
+      return selectedBlockPath;
+    }
+    return firstNodePath(activeDoc);
+  }, [activeDoc, selectedBlockPath]);
+
+  const selectedBlockTarget = useMemo(
+    () => getBlockTarget(activeDoc, effectivePath),
+    [activeDoc, effectivePath],
+  );
+
+  const activeRepeatSource = useMemo(
+    () => findRepeatSourceForPath(activeDoc, effectivePath),
+    [activeDoc, effectivePath],
+  );
+
+  const allEntities = useMemo(
+    () =>
+      listAllLinkableEntities({
+        global: globalDoc,
+        template: templateDoc,
+        override: overrideDoc,
+      }),
+    [globalDoc, templateDoc, overrideDoc],
+  );
+
+  const availableVariables = useMemo(
+    () => extractVariableKeys(parsedVariables),
+    [parsedVariables],
+  );
+
+  const arrayVariables = useMemo(
+    () => extractArrayVariables(parsedVariables),
+    [parsedVariables],
+  );
+
+  const selectPreset = useCallback((id: string) => {
+    const found = BLUEPRINT_PRESETS.find((p) => p.id === id);
+    if (!found) return;
+    const nextTemplates = resolveInitialTemplates(found);
+    setPresetId(found.id);
+    setGlobalDoc(found.global);
+    setTemplates(nextTemplates);
+    setActiveTemplateId(nextTemplates[0].id);
+    setOverrideDoc(found.overrideDoc);
+    setVariablesText(JSON.stringify(found.variables, null, 2));
+    setBaseHost(found.baseHost);
+    setIsPaginated(found.isPaginated);
+    setPreviousPrice(found.previousPrice !== null ? String(found.previousPrice) : '');
+    setActiveTab('template');
+    setSelectedBlockPath(firstNodePath(nextTemplates[0].doc));
+  }, []);
+
+  const loadProjectWorkspace = useCallback(
+    (payload: {
+      baseHost: string;
+      globalDoc: GraphDocument;
+      templates: TemplateEntry[];
+      overrideDoc?: GraphDocument;
+      variables?: Record<string, unknown> | null;
+    }) => {
+      const nextTemplates =
+        payload.templates.length > 0
+          ? payload.templates
+          : [
+              {
+                id: `tpl_empty_${Date.now().toString(36)}`,
+                name: 'Основной шаблон',
+                matchRule: 'post_type = page',
+                doc: { ir_version: 1, nodes: [] },
+              },
+            ];
+      setBaseHost(payload.baseHost);
+      setGlobalDoc(payload.globalDoc);
+      setTemplates(nextTemplates);
+      setActiveTemplateId(nextTemplates[0].id);
+      setOverrideDoc(payload.overrideDoc ?? { ir_version: 1, nodes: [] });
+      if (payload.variables) {
+        setVariablesText(JSON.stringify(payload.variables, null, 2));
+      }
+      setIsPaginated(false);
+      setPreviousPrice('');
+      setActiveTab('template');
+      setSelectedBlockPath(firstNodePath(nextTemplates[0].doc));
+    },
+    [],
+  );
+
+  const switchTab = useCallback(
+    (tab: EditorTab) => {
+      setActiveTab(tab);
+      if (tab !== 'variables') {
+        const doc =
+          tab === 'global' ? globalDoc : tab === 'template' ? templateDoc : overrideDoc;
+        setSelectedBlockPath(firstNodePath(doc));
+      }
+    },
+    [globalDoc, templateDoc, overrideDoc],
+  );
+
+  const setterForLayer = useCallback((layer: LayerKey) => {
+    switch (layer) {
+      case 'global':
+        return setGlobalDoc;
+      case 'template':
+        return setTemplateDoc;
+      case 'override':
+        return setOverrideDoc;
+    }
+  }, []);
+
+  const selectLayerBlock = useCallback((layer: LayerKey, path: BlockPath) => {
+    setActiveTab(layer);
+    setSelectedBlockPath(path);
+  }, []);
+
+  const addNodeToLayer = useCallback(
+    (layer: LayerKey, schemaType: string) => {
+      const id = `node_${schemaType.toLowerCase()}_${Date.now().toString(36).slice(-4)}`;
+      const atIdPrefix = layer === 'global' ? '{{site.url}}/' : '{{page.url}}';
+      const newNode: NodeIr = {
+        id,
+        '@id': `${atIdPrefix}#${schemaType.toLowerCase()}`,
+        '@type': schemaType,
+        fields: {
+          name: layer === 'global' ? '{{global.brand_name}}' : '{{wp.post_title}}',
+        },
+      };
+      setterForLayer(layer)((prev) => ({
+        ...prev,
+        nodes: [...prev.nodes, newNode],
+      }));
+      setActiveTab(layer);
+      setSelectedBlockPath({ nodeId: id, segments: [] });
+    },
+    [setterForLayer],
+  );
+
+  const addOverrideForTarget = useCallback(
+    (targetNodeId: string) => {
+      const existing = overrideDoc.nodes.find((n) => n.id === targetNodeId);
+      if (!existing) {
+        setOverrideDoc((prev) => ({
+          ...prev,
+          nodes: [...prev.nodes, { id: targetNodeId, fields: {} }],
+        }));
+      }
+      setActiveTab('override');
+      setSelectedBlockPath({ nodeId: targetNodeId, segments: [] });
+    },
+    [overrideDoc.nodes],
+  );
+
+  const deleteBlockInLayer = useCallback(
+    (layer: LayerKey, path: BlockPath) => {
+      setterForLayer(layer)((prev) => deleteBlockAtPath(prev, path));
+    },
+    [setterForLayer],
+  );
+
+  const setPageUrl = useCallback(
+    (nextUrl: string) => {
+      const nextVars = { ...parsedVariables, 'page.url': nextUrl };
+      setVariablesText(JSON.stringify(nextVars, null, 2));
+    },
+    [parsedVariables],
+  );
+
+  const selectTemplate = useCallback(
+    (templateId: string) => {
+      const target = templates.find((t) => t.id === templateId);
+      if (!target) return;
+      setActiveTemplateId(templateId);
+      setActiveTab('template');
+      setSelectedBlockPath(firstNodePath(target.doc));
+    },
+    [templates],
+  );
+
+  const selectTemplateBlock = useCallback((templateId: string, path: BlockPath) => {
+    setActiveTemplateId(templateId);
+    setActiveTab('template');
+    setSelectedBlockPath(path);
+  }, []);
+
+  const addTemplate = useCallback(
+    (name: string, matchRule: string, initialSchemaType: string) => {
+      const tplId = `tpl_${Date.now().toString(36)}`;
+      const nodeId = `node_${initialSchemaType.toLowerCase()}_${Date.now().toString(36).slice(-4)}`;
+      const newTpl: TemplateEntry = {
+        id: tplId,
+        name: name.trim() || initialSchemaType,
+        matchRule: matchRule.trim() || `post_type = ${initialSchemaType.toLowerCase()}`,
+        doc: {
+          ir_version: 1,
+          nodes: [
+            {
+              id: nodeId,
+              '@id': `{{page.url}}#${initialSchemaType.toLowerCase()}`,
+              '@type': initialSchemaType,
+              fields: {
+                name: '{{wp.post_title}}',
+              },
+            },
+          ],
+        },
+      };
+      setTemplates((prev) => [...prev, newTpl]);
+      setActiveTemplateId(tplId);
+      setActiveTab('template');
+      setSelectedBlockPath({ nodeId, segments: [] });
+    },
+    [],
+  );
+
+  const updateTemplateMeta = useCallback(
+    (templateId: string, patch: { name?: string; matchRule?: string }) => {
+      setTemplates((prev) =>
+        prev.map((t) => (t.id === templateId ? { ...t, ...patch } : t)),
+      );
+    },
+    [],
+  );
+
+  const deleteTemplate = useCallback(
+    (templateId: string) => {
+      if (templates.length <= 1) return;
+      const remaining = templates.filter((t) => t.id !== templateId);
+      setTemplates(remaining);
+      if (activeTemplate.id === templateId && remaining[0]) {
+        setActiveTemplateId(remaining[0].id);
+        setSelectedBlockPath(firstNodePath(remaining[0].doc));
+      }
+    },
+    [templates, activeTemplate.id],
+  );
+
+  const addNodeToTemplate = useCallback((templateId: string, schemaType: string) => {
+    const id = `node_${schemaType.toLowerCase()}_${Date.now().toString(36).slice(-4)}`;
+    const newNode: NodeIr = {
+      id,
+      '@id': `{{page.url}}#${schemaType.toLowerCase()}`,
+      '@type': schemaType,
+      fields: {
+        name: '{{wp.post_title}}',
+      },
+    };
+    setTemplates((prev) =>
+      prev.map((t) =>
+        t.id === templateId ? { ...t, doc: { ...t.doc, nodes: [...t.doc.nodes, newNode] } } : t,
+      ),
+    );
+    setActiveTemplateId(templateId);
+    setActiveTab('template');
+    setSelectedBlockPath({ nodeId: id, segments: [] });
+  }, []);
+
+  const deleteBlockInTemplate = useCallback((templateId: string, path: BlockPath) => {
+    setTemplates((prev) =>
+      prev.map((t) =>
+        t.id === templateId ? { ...t, doc: deleteBlockAtPath(t.doc, path) } : t,
+      ),
+    );
+  }, []);
+
+  const addNode = useCallback(
+    (schemaType: string) => {
+      addNodeToLayer(activeLayerKey, schemaType);
+    },
+    [activeLayerKey, addNodeToLayer],
+  );
+
+  const updateFieldAtPath = useCallback(
+    (path: BlockPath, key: string, value: unknown) => {
+      setActiveDoc((prev) => updateBlockScalarField(prev, path, key, value));
+    },
+    [setActiveDoc],
+  );
+
+  const deleteFieldAtPath = useCallback(
+    (path: BlockPath, key: string) => {
+      setActiveDoc((prev) => deleteBlockScalarField(prev, path, key));
+    },
+    [setActiveDoc],
+  );
+
+  const updateMetaAtPath = useCallback(
+    (
+      path: BlockPath,
+      patch: {
+        '@type'?: string;
+        '@id'?: string;
+        disabled?: boolean;
+        $if?: string;
+        source?: string;
+        onInvalid?: 'skip_warn' | 'fail';
+        targetId?: string;
+      },
+    ) => {
+      setActiveDoc((prev) => updateBlockMeta(prev, path, patch));
+    },
+    [setActiveDoc],
+  );
+
+  const addNestedBlock = useCallback(
+    (parentPath: BlockPath, fieldKey: string, value: Record<string, unknown>) => {
+      setActiveDoc((prev) => {
+        const res = addNestedBlockAtPath(prev, parentPath, fieldKey, value);
+        setSelectedBlockPath(res.childPath);
+        return res.doc;
+      });
+    },
+    [setActiveDoc],
+  );
+
+  const deleteBlock = useCallback(
+    (path: BlockPath) => {
+      setActiveDoc((prev) => deleteBlockAtPath(prev, path));
+      if (effectivePath && effectivePath.nodeId === path.nodeId) {
+        if (path.segments.length > 0) {
+          setSelectedBlockPath({
+            nodeId: path.nodeId,
+            segments: path.segments.slice(0, -1),
+          });
+        } else {
+          setSelectedBlockPath(null);
+        }
+      }
+    },
+    [effectivePath, setActiveDoc],
+  );
+
+  const jumpToIdRef = useCallback(
+    (idRef: string) => {
+      const target = findTargetNodeByIdRef(
+        { global: globalDoc, template: templateDoc, override: overrideDoc },
+        idRef,
+      );
+      if (!target) return;
+      setActiveTab(target.layer);
+      setEditorMode('inspector');
+      setSelectedBlockPath({ nodeId: target.nodeId, segments: [] });
+    },
+    [globalDoc, templateDoc, overrideDoc],
+  );
+
+  const findDiagnosticLocation = useCallback(
+    (diag: Diagnostic): { layer: LayerKey; node: NodeIr } | null => {
+      if (!diag.node_id) return null;
+      const frag = diag.node_id.includes('#') ? `#${diag.node_id.split('#').pop()}` : '';
+      const order: Array<[LayerKey, GraphDocument]> = [
+        ['template', templateDoc],
+        ['global', globalDoc],
+        ['override', overrideDoc],
+      ];
+      for (const [layer, doc] of order) {
+        for (const node of doc.nodes) {
+          const atId = node['@id'] ?? '';
+          if (
+            node.id === diag.node_id ||
+            (atId !== '' && atId === diag.node_id) ||
+            (frag !== '' && atId.endsWith(frag))
+          ) {
+            return { layer, node };
+          }
+        }
+      }
+      return null;
+    },
+    [globalDoc, templateDoc, overrideDoc],
+  );
+
+  const jumpToDiagnostic = useCallback(
+    (diag: Diagnostic) => {
+      const loc = findDiagnosticLocation(diag);
+      if (!loc) return;
+      setActiveTab(loc.layer);
+      setEditorMode('inspector');
+      setSelectedBlockPath({ nodeId: loc.node.id, segments: [] });
+    },
+    [findDiagnosticLocation],
+  );
+
+  const quickAddFieldFromDiagnostic = useCallback(
+    (diag: Diagnostic) => {
+      const field = diag.field;
+      if (!field) return;
+      const loc = findDiagnosticLocation(diag);
+      if (!loc) return;
+
+      setActiveTab(loc.layer);
+      setEditorMode('inspector');
+
+      const nodeType = Array.isArray(loc.node['@type'])
+        ? loc.node['@type'][0]
+        : loc.node['@type'];
+      const suggestions = getPropertiesForType(
+        nodeType,
+        vocab,
+        rules,
+        Object.keys(loc.node.fields),
+      );
+      const match = suggestions.find((s) => s.name === field);
+
+      const setter =
+        loc.layer === 'global'
+          ? setGlobalDoc
+          : loc.layer === 'template'
+            ? setTemplateDoc
+            : setOverrideDoc;
+
+      const rootPath: BlockPath = { nodeId: loc.node.id, segments: [] };
+      if (match?.isNestedObject) {
+        const preset = getNestedBlockSuggestions(nodeType).find((s) => s.fieldKey === field);
+        const rangeType = match.ranges[0] ?? 'Thing';
+        const initialValue = preset ? preset.value : { '@type': rangeType, name: '' };
+        setter((prev) => {
+          const res = addNestedBlockAtPath(prev, rootPath, field, initialValue);
+          setSelectedBlockPath(res.childPath);
+          return res.doc;
+        });
+      } else {
+        setter((prev) => updateBlockScalarField(prev, rootPath, field, ''));
+        setSelectedBlockPath(rootPath);
+      }
+    },
+    [findDiagnosticLocation, vocab, rules],
+  );
+
+  const replaceActiveDoc = useCallback(
+    (nextDoc: GraphDocument) => {
+      setActiveDoc(() => nextDoc);
+    },
+    [setActiveDoc],
+  );
+
+  const importNodesIntoActiveLayer = useCallback(
+    (nodes: NodeIr[]) => {
+      if (nodes.length === 0) return;
+      setActiveDoc((prev) => ({
+        ...prev,
+        nodes: [...prev.nodes, ...nodes],
+      }));
+      setSelectedBlockPath({ nodeId: nodes[0].id, segments: [] });
+    },
+    [setActiveDoc],
+  );
+
+  return {
+    state: {
+      ready,
+      wasmError,
+      vocab,
+      rules,
+      presetId,
+      activeTab,
+      editorMode,
+      globalDoc,
+      templateDoc,
+      templates,
+      activeTemplate,
+      overrideDoc,
+      variablesText,
+      variablesParseError,
+      baseHost,
+      isPaginated,
+      previousPrice,
+      selectedBlockPath: effectivePath,
+      activeDoc,
+      blockTree,
+      globalTree,
+      templateTree,
+      templateTrees,
+      overrideTree,
+      pageUrl,
+      selectedBlockTarget,
+      allEntities,
+      availableVariables,
+      arrayVariables,
+      activeRepeatSource,
+      compileOutcome,
+      compileError,
+    } satisfies SchemaWorkspaceState,
+    actions: {
+      selectPreset,
+      loadProjectWorkspace,
+      switchTab,
+      setEditorMode,
+      selectBlockPath: setSelectedBlockPath,
+      selectLayerBlock,
+      selectTemplate,
+      selectTemplateBlock,
+      addTemplate,
+      updateTemplateMeta,
+      deleteTemplate,
+      addNodeToTemplate,
+      deleteBlockInTemplate,
+      addNode,
+      addNodeToLayer,
+      addOverrideForTarget,
+      deleteBlockInLayer,
+      setPageUrl,
+      updateFieldAtPath,
+      deleteFieldAtPath,
+      updateMetaAtPath,
+      addNestedBlock,
+      deleteBlock,
+      jumpToIdRef,
+      jumpToDiagnostic,
+      quickAddFieldFromDiagnostic,
+      replaceActiveDoc,
+      importNodesIntoActiveLayer,
+      setVariablesText,
+      setOverrideDoc,
+      setBaseHost,
+      setIsPaginated,
+      setPreviousPrice,
+    },
+  };
+}

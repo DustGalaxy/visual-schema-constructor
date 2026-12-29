@@ -1,0 +1,119 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+
+  /* Notion surfaces */
+  --notion-bg: light-dark(#ffffff, #191919);
+  --notion-sidebar: light-dark(#f5f5f3, #202020);
+  --notion-elevated: light-dark(#ffffff, #252525);
+  --notion-subtle: light-dark(#ecece8, #2c2c2c);
+  --notion-hover: light-dark(rgba(32, 31, 28, 0.07), rgba(255, 255, 255, 0.08));
+  --notion-active: light-dark(rgba(32, 31, 28, 0.11), rgba(255, 255, 255, 0.13));
+
+  /* Notion borders (crisper hairlines) */
+  --notion-border: light-dark(#dcdcd8, #363636);
+  --notion-border-strong: light-dark(#bfbfb8, #4d4d4a);
+
+  /* Notion typography (WCAG AA >= 4.5:1 across all tiers) */
+  --notion-text: light-dark(#201f1c, #f0f0ee);
+  --notion-secondary: light-dark(#4e4d48, #b8b8b3);
+  --notion-muted: light-dark(#696863, #8e8e89);
+
+  /* Notion accent (blue) */
+  --notion-accent: light-dark(#1a73cc, #4a96c7);
+  --notion-accent-hover: light-dark(#145ea8, #3d85b5);
+
+  /* Notion semantic tag palettes (deeper foregrounds, clearer borders) */
+  --notion-blue-bg: light-dark(#e3f1f8, #1b2d38);
+  --notion-blue: light-dark(#14558a, #84cbfa);
+  --notion-blue-border: light-dark(#b9d9ec, #2e4e61);
+
+  --notion-purple-bg: light-dark(#f1ebf7, #2c2336);
+  --notion-purple: light-dark(#583291, #c6abf0);
+  --notion-purple-border: light-dark(#d7c7e8, #4b3a5e);
+
+  --notion-amber-bg: light-dark(#faf0d2, #362c1c);
+  --notion-amber: light-dark(#7a4f00, #f0be54);
+  --notion-amber-border: light-dark(#e5cf94, #5c4928);
+
+  --notion-green-bg: light-dark(#e7f2e6, #1d2f24);
+  --notion-green: light-dark(#1e5c35, #76d497);
+  --notion-green-border: light-dark(#bad8b8, #32523d);
+
+  --notion-red-bg: light-dark(#fce6e6, #382022);
+  --notion-red: light-dark(#ad2825, #f58986);
+  --notion-red-border: light-dark(#efbcbd, #5e3336);
+
+  --notion-gray-bg: light-dark(#ecece8, #303030);
+  --notion-gray: light-dark(#4e4d48, #b8b8b3);
+  --notion-gray-border: light-dark(#d4d4ce, #464644);
+
+  /* Browser UI theming */
+  accent-color: var(--notion-accent);
+  scrollbar-color: light-dark(#b0b0a9, #5a5a55) transparent;
+}
+
+@theme inline {
+  --color-notion-bg: var(--notion-bg);
+  --color-notion-sidebar: var(--notion-sidebar);
+  --color-notion-elevated: var(--notion-elevated);
+  --color-notion-subtle: var(--notion-subtle);
+  --color-notion-hover: var(--notion-hover);
+  --color-notion-active: var(--notion-active);
+  --color-notion-border: var(--notion-border);
+  --color-notion-border-strong: var(--notion-border-strong);
+  --color-notion-text: var(--notion-text);
+  --color-notion-secondary: var(--notion-secondary);
+  --color-notion-muted: var(--notion-muted);
+  --color-notion-accent: var(--notion-accent);
+  --color-notion-accent-hover: var(--notion-accent-hover);
+  --color-notion-blue-bg: var(--notion-blue-bg);
+  --color-notion-blue: var(--notion-blue);
+  --color-notion-blue-border: var(--notion-blue-border);
+  --color-notion-purple-bg: var(--notion-purple-bg);
+  --color-notion-purple: var(--notion-purple);
+  --color-notion-purple-border: var(--notion-purple-border);
+  --color-notion-amber-bg: var(--notion-amber-bg);
+  --color-notion-amber: var(--notion-amber);
+  --color-notion-amber-border: var(--notion-amber-border);
+  --color-notion-green-bg: var(--notion-green-bg);
+  --color-notion-green: var(--notion-green);
+  --color-notion-green-border: var(--notion-green-border);
+  --color-notion-red-bg: var(--notion-red-bg);
+  --color-notion-red: var(--notion-red);
+  --color-notion-red-border: var(--notion-red-border);
+  --color-notion-gray-bg: var(--notion-gray-bg);
+  --color-notion-gray: var(--notion-gray);
+  --color-notion-gray-border: var(--notion-gray-border);
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display",
+    "Segoe UI", Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "Courier New", monospace;
+}
+
+html,
+body {
+  font-family: var(--font-sans);
+  background-color: var(--notion-bg);
+  color: var(--notion-text);
+}
+
+/* Native <dialog> scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: light-dark(rgba(15, 15, 15, 0.35), rgba(0, 0, 0, 0.65));
+  backdrop-filter: blur(3px);
+}
