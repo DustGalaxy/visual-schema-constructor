@@ -30,6 +30,7 @@ struct ParityInput {
 }
 
 #[test]
+#[allow(clippy::disallowed_methods)]
 fn test_shared_rust_php_parity_fixtures() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/parity-tests");
     let mut entries: Vec<_> = fs::read_dir(&dir)

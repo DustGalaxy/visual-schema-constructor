@@ -27,7 +27,13 @@ import {
   getPropertiesForType,
   validateFieldValue,
 } from '../domain/vocabHelpers';
-import { pushViaWpRestApi, signWebhookHmacSha256 } from '../engine/wpDirectPush';
+import {
+  fetchSamplePagesViaPluginWebhook,
+  pushProjectViaPluginWebhook,
+  pushViaWpRestApi,
+  signWebhookHmacSha256,
+  stripRuntimePreviewVariables,
+} from '../engine/wpDirectPush';
 
 describe('Standalone Local-First Domain & Direct WP Push', () => {
   it('round-trips a portable .schemaops.json project file cleanly without credentials', () => {
@@ -682,6 +688,117 @@ describe('Standalone Local-First Domain & Direct WP Push', () => {
     for (const s of samples) {
       const translated = formatDiagnosticMessageRu(s);
       expect(hasCyrillic(translated), `${s.code}: ${translated}`).toBe(true);
+    }
+  });
+
+  it('F2/F5/F20: strips preview variables, signs project.publish with request id, handles 409/400, and fetches sample pages', async () => {
+    expect(
+      stripRuntimePreviewVariables({
+        'site.url': 'https://shop.example.com',
+        'global.brand_name': 'Acme',
+        global: { phone: '+380501234567' },
+        'wp.post_title': 'Preview',
+        'wc.price': '999',
+        'acf.faq_items': [],
+        'page.url': '/preview/',
+      }),
+    ).toEqual({
+      'site.url': 'https://shop.example.com',
+      'global.brand_name': 'Acme',
+      global: { phone: '+380501234567' },
+    });
+
+    const originalFetch = globalThis.fetch;
+    try {
+      const publishFetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ status: 'ok', event: 'project.publish', version: 3 }),
+      });
+      globalThis.fetch = publishFetch as unknown as typeof fetch;
+
+      const pubRes = await pushProjectViaPluginWebhook({
+        webhookUrl: 'https://shop.example.com/wp-json/schema-ops/v1/webhook',
+        hmacSecret: 'test-secret',
+        project: {
+          id: 'proj_1',
+          name: 'Shop',
+          allowed_host: 'shop.example.com',
+          globalDoc: { ir_version: 1, nodes: [] },
+          templates: [],
+          overrideDoc: { ir_version: 1, nodes: [] },
+          variables: {
+            'site.url': 'https://shop.example.com',
+            'global.brand_name': 'Acme',
+            'wc.price': '123',
+          },
+        },
+      });
+      expect(pubRes.ok).toBe(true);
+      expect(pubRes.message).toContain('v3');
+      const [, init] = publishFetch.mock.calls[0] as [string, RequestInit];
+      const headers = init.headers as Record<string, string>;
+      expect(headers['X-SchemaOps-Request-Id']).toBeTruthy();
+      expect(headers['X-SchemaOps-Signature']).toMatch(/^[0-9a-f]{64}$/);
+      const sentBody = JSON.parse(String(init.body)) as {
+        event: string;
+        project: { variables: Record<string, unknown> };
+      };
+      expect(sentBody.event).toBe('project.publish');
+      expect(sentBody.project.variables['wc.price']).toBeUndefined();
+      expect(sentBody.project.variables['global.brand_name']).toBe('Acme');
+
+      // 409 Replay rejected
+      globalThis.fetch = vi.fn().mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        text: async () => JSON.stringify({ error: 'Duplicate X-SchemaOps-Request-Id' }),
+      }) as unknown as typeof fetch;
+      const replayRes = await pushProjectViaPluginWebhook({
+        webhookUrl: 'https://shop.example.com/wp-json/schema-ops/v1/webhook',
+        hmacSecret: 'test-secret',
+        project: {
+          id: 'proj_1',
+          name: 'Shop',
+          allowed_host: 'shop.example.com',
+          globalDoc: { ir_version: 1, nodes: [] },
+          templates: [],
+          overrideDoc: { ir_version: 1, nodes: [] },
+          variables: {},
+        },
+      });
+      expect(replayRes.ok).toBe(false);
+      expect(replayRes.status).toBe(409);
+
+      // Sample pages fetch
+      globalThis.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            status: 'ok',
+            event: 'pages.sample',
+            pages: [
+              {
+                url: 'https://shop.example.com/product/a/',
+                entity_type: 'product',
+                matched_template_id: 'tpl_product',
+                matched_template_name: 'Товар',
+                fields: { 'wc.price': '100' },
+              },
+            ],
+          }),
+      }) as unknown as typeof fetch;
+      const sampleRes = await fetchSamplePagesViaPluginWebhook({
+        webhookUrl: 'https://shop.example.com/wp-json/schema-ops/v1/webhook',
+        hmacSecret: 'test-secret',
+        limit: 20,
+      });
+      expect(sampleRes.ok).toBe(true);
+      expect(sampleRes.pages).toHaveLength(1);
+      expect(sampleRes.pages[0].matched_template_name).toBe('Товар');
+    } finally {
+      globalThis.fetch = originalFetch;
     }
   });
 });

@@ -6,6 +6,223 @@ export interface WpPushResult {
   message: string;
 }
 
+export interface WpSamplePage {
+  url: string;
+  entity_type: string;
+  matched_template_id: string | null;
+  matched_template_name: string | null;
+  fields: Record<string, unknown>;
+}
+
+export interface WpSamplePagesResult {
+  ok: boolean;
+  status: number | null;
+  message: string;
+  pages: WpSamplePage[];
+}
+
+function generateRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/**
+ * Requirement Ф5: strips preview values for wp.*, wc.*, acf.*, page.*
+ * so only site.url and global.* variables are sent to WordPress.
+ */
+export function stripRuntimePreviewVariables(
+  vars: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(vars)) {
+    if (key === 'site.url' || key === 'global' || key.startsWith('global.')) {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+/**
+ * Requirement Ф2: publishes full project templates to WordPress via signed webhook
+ * using event `project.publish` and anti-replay `X-SchemaOps-Request-Id`.
+ */
+export async function pushProjectViaPluginWebhook(params: {
+  webhookUrl: string;
+  hmacSecret: string;
+  project: {
+    id: string;
+    name: string;
+    allowed_host: string;
+    globalDoc: unknown;
+    templates: unknown[];
+    overrideDoc: unknown;
+    variables: Record<string, unknown>;
+  };
+}): Promise<WpPushResult> {
+  const url = params.webhookUrl.trim();
+  const secret = params.hmacSecret.trim();
+  if (!url || !secret) {
+    return { ok: false, status: null, message: 'Укажите Webhook URL и HMAC Secret.' };
+  }
+
+  const timestamp = Math.floor(Date.now() / 1000);
+  const requestId = generateRequestId();
+  const bodyObj = {
+    event: 'project.publish',
+    timestamp,
+    project: {
+      id: params.project.id,
+      name: params.project.name,
+      allowed_host: params.project.allowed_host,
+      globalDoc: params.project.globalDoc,
+      templates: params.project.templates,
+      overrideDoc: params.project.overrideDoc,
+      variables: stripRuntimePreviewVariables(params.project.variables),
+    },
+  };
+  const rawBody = JSON.stringify(bodyObj);
+
+  let signature: string;
+  try {
+    signature = await signWebhookHmacSha256(secret, timestamp, rawBody);
+  } catch (err) {
+    return {
+      ok: false,
+      status: null,
+      message: `Ошибка вычисления HMAC в браузере: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SchemaOps-Timestamp': String(timestamp),
+        'X-SchemaOps-Signature': signature,
+        'X-SchemaOps-Request-Id': requestId,
+      },
+      body: rawBody,
+    });
+    const text = await res.text();
+    let parsed: { error?: string; message?: string; version?: number } | null = null;
+    try {
+      parsed = JSON.parse(text) as { error?: string; message?: string; version?: number };
+    } catch {
+      parsed = null;
+    }
+    if (!res.ok) {
+      const detail = parsed?.error || parsed?.message || text.slice(0, 200);
+      return {
+        ok: false,
+        status: res.status,
+        message: `Ошибка публикации проекта (${res.status}): ${detail}`,
+      };
+    }
+    const verLabel = parsed?.version ? ` v${parsed.version}` : '';
+    return {
+      ok: true,
+      status: res.status,
+      message: `Проект опубликован в WordPress${verLabel} (HTTP ${res.status}).`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: null,
+      message: `Сетевая ошибка или CORS: ${err instanceof Error ? err.message : String(err)}. Проверьте URL, Origin allowlist и версию WP-плагина.`,
+    };
+  }
+}
+
+/**
+ * Requirement Ф20: fetches 20–50 published sample pages from WordPress so the editor
+ * can compile and validate templates against real site data before publishing.
+ */
+export async function fetchSamplePagesViaPluginWebhook(params: {
+  webhookUrl: string;
+  hmacSecret: string;
+  limit?: number;
+  fields?: string[];
+}): Promise<WpSamplePagesResult> {
+  const url = params.webhookUrl.trim();
+  const secret = params.hmacSecret.trim();
+  if (!url || !secret) {
+    return {
+      ok: false,
+      status: null,
+      message: 'Укажите Webhook URL и HMAC Secret.',
+      pages: [],
+    };
+  }
+
+  const timestamp = Math.floor(Date.now() / 1000);
+  const requestId = generateRequestId();
+  const bodyObj = {
+    event: 'pages.sample',
+    timestamp,
+    limit: Math.max(1, Math.min(50, params.limit ?? 20)),
+    fields: params.fields ?? [],
+  };
+  const rawBody = JSON.stringify(bodyObj);
+
+  let signature: string;
+  try {
+    signature = await signWebhookHmacSha256(secret, timestamp, rawBody);
+  } catch (err) {
+    return {
+      ok: false,
+      status: null,
+      message: `Ошибка вычисления HMAC: ${err instanceof Error ? err.message : String(err)}`,
+      pages: [],
+    };
+  }
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-SchemaOps-Timestamp': String(timestamp),
+        'X-SchemaOps-Signature': signature,
+        'X-SchemaOps-Request-Id': requestId,
+      },
+      body: rawBody,
+    });
+    const text = await res.text();
+    let parsed: { error?: string; message?: string; pages?: WpSamplePage[] } | null = null;
+    try {
+      parsed = JSON.parse(text) as { error?: string; message?: string; pages?: WpSamplePage[] };
+    } catch {
+      parsed = null;
+    }
+    if (!res.ok) {
+      const detail = parsed?.error || parsed?.message || text.slice(0, 200);
+      return {
+        ok: false,
+        status: res.status,
+        message: `Ошибка загрузки страниц (${res.status}): ${detail}`,
+        pages: [],
+      };
+    }
+    const pages = Array.isArray(parsed?.pages) ? parsed.pages : [];
+    return {
+      ok: true,
+      status: res.status,
+      message: `Получено страниц: ${pages.length}.`,
+      pages,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: null,
+      message: `Сетевая ошибка или CORS: ${err instanceof Error ? err.message : String(err)}.`,
+      pages: [],
+    };
+  }
+}
+
 function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes)
     .map((b) => b.toString(16).padStart(2, '0'))

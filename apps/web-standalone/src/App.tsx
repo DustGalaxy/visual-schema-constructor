@@ -8,12 +8,18 @@ import { LayerSidebar } from './components/LayerSidebar';
 import { NewProjectModal } from './components/NewProjectModal';
 import { OutputPanel, type PreviewTab } from './components/OutputPanel';
 import { PropertyInspector } from './components/PropertyInspector';
-import { ReleasesPanel, type WpPushFeedback } from './components/ReleasesPanel';
+import { ReleasesPanel, type WpPushFeedback, type WpSampleCheckRow } from './components/ReleasesPanel';
 import { VariablesPanel } from './components/VariablesPanel';
 import { LAYER_META } from './domain/layerMeta';
 import type { LocalProjectRecord, SiteMode, SnapshotDiff } from './domain/localProject';
 import { BLUEPRINT_PRESETS } from './domain/presets';
-import { pushViaPluginWebhook, pushViaWpRestApi } from './engine/wpDirectPush';
+import { compileAndValidate } from './engine/schemaEngine';
+import {
+  fetchSamplePagesViaPluginWebhook,
+  pushProjectViaPluginWebhook,
+  pushViaPluginWebhook,
+  pushViaWpRestApi,
+} from './engine/wpDirectPush';
 import { useColorScheme } from './state/useColorScheme';
 import {
   useEphemeralWpSession,
@@ -56,6 +62,8 @@ export function App() {
   const [diff, setDiff] = useState<SnapshotDiff | null>(null);
   const [wpPushing, setWpPushing] = useState(false);
   const [wpFeedback, setWpFeedback] = useState<WpPushFeedback | null>(null);
+  const [wpSampling, setWpSampling] = useState(false);
+  const [wpSampleRows, setWpSampleRows] = useState<WpSampleCheckRow[] | null>(null);
 
   const hydrateFromProject = useCallback(
     (proj: LocalProjectRecord) => {
@@ -284,6 +292,92 @@ export function App() {
       setWpFeedback({ ok: result.ok, message: result.message });
     } finally {
       setWpPushing(false);
+    }
+  };
+
+  const handlePublishProjectToWordPress = async (creds: EphemeralWpCredentials) => {
+    const project = localProjects.activeProject;
+    if (!project || creds.mode !== 'plugin') return;
+    setWpPushing(true);
+    setWpFeedback(null);
+    try {
+      let parsedVars: Record<string, unknown> = project.variables;
+      try {
+        const parsed = JSON.parse(state.variablesText || '{}') as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          parsedVars = parsed as Record<string, unknown>;
+        }
+      } catch {
+        // keep last valid vars
+      }
+      const result = await pushProjectViaPluginWebhook({
+        webhookUrl: creds.webhookUrl,
+        hmacSecret: creds.hmacSecret,
+        project: {
+          id: project.id,
+          name: project.name,
+          allowed_host: state.baseHost || project.allowed_host,
+          globalDoc: state.globalDoc,
+          templates: state.templates,
+          overrideDoc: state.overrideDoc,
+          variables: parsedVars,
+        },
+      });
+      setWpFeedback({ ok: result.ok, message: result.message });
+    } finally {
+      setWpPushing(false);
+    }
+  };
+
+  const handleCheckSamplePages = async (creds: EphemeralWpCredentials) => {
+    if (creds.mode !== 'plugin') return;
+    setWpSampling(true);
+    setWpFeedback(null);
+    try {
+      const result = await fetchSamplePagesViaPluginWebhook({
+        webhookUrl: creds.webhookUrl,
+        hmacSecret: creds.hmacSecret,
+        limit: 20,
+      });
+      if (!result.ok) {
+        setWpFeedback({ ok: false, message: result.message });
+        return;
+      }
+      const rows: WpSampleCheckRow[] = result.pages.map((page) => {
+        const matchedTpl =
+          state.templates.find((t) => t.id === page.matched_template_id) ??
+          state.activeTemplate;
+        try {
+          const outcome = compileAndValidate({
+            global: state.globalDoc,
+            template: matchedTpl.doc,
+            override_doc: state.overrideDoc,
+            variables: { ...page.fields },
+            base_host: state.baseHost.trim() || null,
+            is_paginated: false,
+            previous_price: null,
+          });
+          const errorCount = outcome.diagnostics.filter((d) => d.severity === 'error').length;
+          const warningCount = outcome.diagnostics.filter((d) => d.severity === 'warning').length;
+          return {
+            url: page.url,
+            templateName: page.matched_template_name ?? matchedTpl.name,
+            errorCount,
+            warningCount,
+          };
+        } catch {
+          return {
+            url: page.url,
+            templateName: page.matched_template_name ?? matchedTpl.name,
+            errorCount: 1,
+            warningCount: 0,
+          };
+        }
+      });
+      setWpSampleRows(rows);
+      setWpFeedback({ ok: true, message: result.message });
+    } finally {
+      setWpSampling(false);
     }
   };
 
@@ -650,6 +744,8 @@ export function App() {
                   wpRemainingSeconds={wpSession.remainingSeconds}
                   wpPushing={wpPushing}
                   wpFeedback={wpFeedback}
+                  wpSampleRows={wpSampleRows}
+                  wpSampling={wpSampling}
                   onPublishLocal={handlePublishLocal}
                   onSaveProjectFile={handleSaveProjectFile}
                   onCopyScript={handleCopyScript}
@@ -668,6 +764,12 @@ export function App() {
                   }}
                   onPushToWordPress={(creds) => {
                     void handlePushToWordPress(creds);
+                  }}
+                  onPublishProjectToWordPress={(creds) => {
+                    void handlePublishProjectToWordPress(creds);
+                  }}
+                  onCheckSamplePages={(creds) => {
+                    void handleCheckSamplePages(creds);
                   }}
                 />
               }

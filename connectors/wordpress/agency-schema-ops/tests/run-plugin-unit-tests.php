@@ -35,7 +35,9 @@ function run_plugin_unit_tests(string $plugin_dir): array
     // 1. ASO_Project_Store: validation, stripping preview vars (Ф5), 10-version cap & rollback (Ф4).
     $mem = [];
     $store = new ASO_Project_Store(
-        static fn (string $k, mixed $d): mixed => $mem[$k] ?? $d,
+        static function (string $k, mixed $d) use (&$mem): mixed {
+            return $mem[$k] ?? $d;
+        },
         static function (string $k, mixed $v) use (&$mem): void {
             $mem[$k] = $v;
         }
@@ -111,7 +113,9 @@ function run_plugin_unit_tests(string $plugin_dir): array
     // 3. ASO_Error_Log: deduplication and 30-day retention (Ф22).
     $log_mem = [];
     $log = new ASO_Error_Log(
-        static fn (string $k, mixed $d): mixed => $log_mem[$k] ?? $d,
+        static function (string $k, mixed $d) use (&$log_mem): mixed {
+            return $log_mem[$k] ?? $d;
+        },
         static function (string $k, mixed $v) use (&$log_mem): void {
             $log_mem[$k] = $v;
         }

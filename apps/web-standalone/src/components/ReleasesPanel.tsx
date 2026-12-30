@@ -32,6 +32,13 @@ export interface WpPushFeedback {
   message: string;
 }
 
+export interface WpSampleCheckRow {
+  url: string;
+  templateName: string;
+  errorCount: number;
+  warningCount: number;
+}
+
 interface ReleasesPanelProps {
   projectId: string | null;
   projectHost: string;
@@ -48,6 +55,8 @@ interface ReleasesPanelProps {
   wpRemainingSeconds: number;
   wpPushing: boolean;
   wpFeedback: WpPushFeedback | null;
+  wpSampleRows?: WpSampleCheckRow[] | null;
+  wpSampling?: boolean;
   onPublishLocal: () => void;
   onSaveProjectFile: () => void;
   onCopyScript: () => void;
@@ -57,6 +66,8 @@ interface ReleasesPanelProps {
   onSaveWpSession: (creds: EphemeralWpCredentials) => void;
   onClearWpSession: () => void;
   onPushToWordPress: (creds: EphemeralWpCredentials) => void;
+  onPublishProjectToWordPress?: (creds: EphemeralWpCredentials) => void;
+  onCheckSamplePages?: (creds: EphemeralWpCredentials) => void;
 }
 
 function formatCountdown(seconds: number): string {
@@ -81,6 +92,8 @@ export function ReleasesPanel({
   wpRemainingSeconds,
   wpPushing,
   wpFeedback,
+  wpSampleRows,
+  wpSampling = false,
   onPublishLocal,
   onSaveProjectFile,
   onCopyScript,
@@ -90,6 +103,8 @@ export function ReleasesPanel({
   onSaveWpSession,
   onClearWpSession,
   onPushToWordPress,
+  onPublishProjectToWordPress,
+  onCheckSamplePages,
 }: ReleasesPanelProps) {
   const [fromVer, setFromVer] = useState<number>(1);
   const [toVer, setToVer] = useState<number>(1);
@@ -157,6 +172,18 @@ export function ReleasesPanel({
     const creds = buildCurrentCredentials();
     onSaveWpSession(creds);
     onPushToWordPress(creds);
+  };
+
+  const handlePublishProjectClick = () => {
+    const creds = buildCurrentCredentials();
+    onSaveWpSession(creds);
+    onPublishProjectToWordPress?.(creds);
+  };
+
+  const handleCheckSamplesClick = () => {
+    const creds = buildCurrentCredentials();
+    onSaveWpSession(creds);
+    onCheckSamplePages?.(creds);
   };
 
   const handleCopy = () => {
@@ -366,24 +393,93 @@ export function ReleasesPanel({
               </label>
             </div>
 
-            <button
-              type="button"
-              disabled={!projectId || !activeLkg || wpPushing}
-              onClick={handleWpPushClick}
-              title={
-                !activeLkg
-                  ? 'Сначала нажмите «Сохранить релиз», чтобы зафиксировать LKG-снимок'
-                  : `Отправить LKG v${activeLkg.version} для ${pageUrl}`
-              }
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-[5px] bg-notion-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-notion-accent-hover disabled:cursor-not-allowed disabled:border disabled:border-notion-border-strong disabled:bg-notion-subtle disabled:text-notion-secondary disabled:opacity-100"
-            >
-              <Send className="h-3.5 w-3.5" />
-              {wpPushing
-                ? 'Отправка...'
-                : activeLkg
-                  ? `Отправить LKG v${activeLkg.version} в WP`
-                  : 'Сначала сохраните релиз'}
-            </button>
+            <div className="space-y-1.5">
+              {onPublishProjectToWordPress && (
+                <button
+                  type="button"
+                  disabled={!projectId || wpPushing || blocked}
+                  onClick={handlePublishProjectClick}
+                  title="Отправить все шаблоны проекта в WordPress (событие project.publish)"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-[5px] bg-notion-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-notion-accent-hover disabled:cursor-not-allowed disabled:border disabled:border-notion-border-strong disabled:bg-notion-subtle disabled:text-notion-secondary disabled:opacity-100"
+                >
+                  <Rocket className="h-3.5 w-3.5" />
+                  {wpPushing ? 'Публикация...' : 'Опубликовать проект (шаблоны)'}
+                </button>
+              )}
+
+              {onCheckSamplePages && (
+                <button
+                  type="button"
+                  disabled={!projectId || wpSampling}
+                  onClick={handleCheckSamplesClick}
+                  title="Загрузить до 20 опубликованных страниц с сайта и проверить шаблоны на реальных данных"
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-[5px] border border-notion-border-strong bg-notion-subtle px-3 py-1.5 text-[0.6875rem] font-medium text-notion-text hover:bg-notion-hover disabled:opacity-50"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5 text-notion-green" />
+                  {wpSampling ? 'Проверка страниц...' : 'Проверить на страницах сайта (20)'}
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={!projectId || !activeLkg || wpPushing}
+                onClick={handleWpPushClick}
+                title={
+                  !activeLkg
+                    ? 'Сначала нажмите «Сохранить релиз», чтобы зафиксировать LKG-снимок'
+                    : `Отправить legacy LKG v${activeLkg.version} для ${pageUrl}`
+                }
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-[5px] border border-notion-border bg-notion-bg px-3 py-1 text-[0.6875rem] font-medium text-notion-secondary hover:bg-notion-hover hover:text-notion-text disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Send className="h-3 w-3" />
+                {wpPushing
+                  ? 'Отправка...'
+                  : activeLkg
+                    ? `Отправить снимок одной страницы (v${activeLkg.version})`
+                    : 'Сначала сохраните релиз'}
+              </button>
+            </div>
+
+            {wpSampleRows && wpSampleRows.length > 0 && (
+              <div className="space-y-1 rounded-[4px] border border-notion-border bg-notion-subtle p-2 text-[0.65625rem]">
+                <div className="font-semibold text-notion-text">
+                  Проверка страниц ({wpSampleRows.length}):
+                </div>
+                <ul className="max-h-36 space-y-1 overflow-y-auto">
+                  {wpSampleRows.map((row, idx) => (
+                    <li
+                      key={`${row.url}-${idx}`}
+                      className="flex items-center justify-between gap-2 rounded bg-notion-elevated px-1.5 py-1"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-mono text-[0.625rem] text-notion-text">
+                          {row.url}
+                        </div>
+                        <div className="truncate text-[0.6rem] text-notion-muted">
+                          {row.templateName}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1 font-mono text-[0.6rem]">
+                        {row.errorCount > 0 ? (
+                          <span className="rounded bg-notion-red-bg px-1 py-0.5 text-notion-red">
+                            {row.errorCount} ош.
+                          </span>
+                        ) : (
+                          <span className="rounded bg-notion-green-bg px-1 py-0.5 text-notion-green">
+                            OK
+                          </span>
+                        )}
+                        {row.warningCount > 0 && (
+                          <span className="rounded bg-notion-amber-bg px-1 py-0.5 text-notion-amber">
+                            {row.warningCount} пред.
+                          </span>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {wpFeedback && (
               <div
