@@ -104,6 +104,33 @@ final class ASO_Storage
     }
 
     /**
+     * Requirement Ф29: delete all legacy snapshots.
+     */
+    public function delete_all(): bool
+    {
+        global $wpdb;
+        $table = self::table_name();
+        return $wpdb->query("DELETE FROM {$table}") !== false;
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function list_all(int $limit = 100): array
+    {
+        global $wpdb;
+        $table = self::table_name();
+        $rows = $wpdb->get_results(
+            $wpdb->prepare(
+                "SELECT source_id, canonical_url, version, sha256, updated_at FROM {$table} ORDER BY updated_at DESC LIMIT %d",
+                $limit
+            ),
+            ARRAY_A
+        );
+        return is_array($rows) ? $rows : [];
+    }
+
+    /**
      * @return array{count: int, recent: array<int, array<string, mixed>>}
      */
     public function get_stats(int $limit = 20): array

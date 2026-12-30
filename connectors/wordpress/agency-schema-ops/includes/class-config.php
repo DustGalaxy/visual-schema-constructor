@@ -1,6 +1,6 @@
 <?php
 
-if (!defined('ABSPATH')) {
+if (!defined('ABSPATH') && !defined('ASO_PHP_TESTS')) {
     exit;
 }
 
@@ -11,8 +11,15 @@ final class ASO_Config
     /** @var array<string, mixed> */
     private array $cache;
 
-    public function __construct()
+    /**
+     * @param array<string, mixed>|null $overrides Optional in-memory config for PHP unit tests.
+     */
+    public function __construct(?array $overrides = null)
     {
+        if ($overrides !== null) {
+            $this->cache = array_merge($this->defaults(), $overrides);
+            return;
+        }
         $this->cache = $this->load();
     }
 
@@ -51,6 +58,38 @@ final class ASO_Config
     }
 
     /**
+     * @return array<int, string>
+     */
+    public function get_allowed_origins(): array
+    {
+        $raw = (string) $this->get('allowed_origins', '');
+        $origins = [];
+        foreach (preg_split('/[\r\n,]+/', $raw) ?: [] as $line) {
+            $trimmed = rtrim(trim($line), '/');
+            if ($trimmed !== '') {
+                $origins[] = strtolower($trimmed);
+            }
+        }
+        return array_values(array_unique($origins));
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public function get_disabled_dedup_types(): array
+    {
+        $raw = (string) $this->get('disabled_dedup_types', '');
+        $types = [];
+        foreach (preg_split('/[\r\n,]+/', $raw) ?: [] as $item) {
+            $trimmed = trim($item);
+            if ($trimmed !== '') {
+                $types[] = $trimmed;
+            }
+        }
+        return array_values(array_unique($types));
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function load(): array
@@ -73,6 +112,10 @@ final class ASO_Config
             'api_key' => '',
             'hmac_secret' => '',
             'allowed_host' => '',
+            'allowed_origins' => '',
+            'gtin_meta_key' => '',
+            'brand_attribute' => '',
+            'disabled_dedup_types' => '',
             'suppress_yoast' => true,
             'suppress_rankmath' => true,
             'suppress_wc' => true,
@@ -101,6 +144,10 @@ final class ASO_Config
             'api_key' => isset($raw['api_key']) ? sanitize_text_field(trim((string) $raw['api_key'])) : '',
             'hmac_secret' => isset($raw['hmac_secret']) ? sanitize_text_field(trim((string) $raw['hmac_secret'])) : '',
             'allowed_host' => $allowed_host,
+            'allowed_origins' => isset($raw['allowed_origins']) ? sanitize_textarea_field((string) $raw['allowed_origins']) : '',
+            'gtin_meta_key' => isset($raw['gtin_meta_key']) ? sanitize_text_field(trim((string) $raw['gtin_meta_key'])) : '',
+            'brand_attribute' => isset($raw['brand_attribute']) ? sanitize_text_field(trim((string) $raw['brand_attribute'])) : '',
+            'disabled_dedup_types' => isset($raw['disabled_dedup_types']) ? sanitize_textarea_field((string) $raw['disabled_dedup_types']) : '',
             'suppress_yoast' => !empty($raw['suppress_yoast']),
             'suppress_rankmath' => !empty($raw['suppress_rankmath']),
             'suppress_wc' => !empty($raw['suppress_wc']),

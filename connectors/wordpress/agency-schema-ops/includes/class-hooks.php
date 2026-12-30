@@ -33,6 +33,9 @@ final class ASO_Hooks
     {
         add_action('save_post', [$this, 'on_save_post'], 20, 3);
         add_action('woocommerce_update_product', [$this, 'on_wc_update_product'], 20, 1);
+        add_action('woocommerce_product_set_stock_status', [$this, 'on_wc_stock_change'], 20, 1);
+        add_action('woocommerce_variation_set_stock_status', [$this, 'on_wc_stock_change'], 20, 1);
+        add_action('woocommerce_scheduled_sales', [$this, 'on_wc_scheduled_sales'], 20);
         add_action('acf/save_post', [$this, 'on_acf_save_post'], 20, 1);
         add_action('edited_term', [$this, 'on_edited_term'], 20, 3);
         add_action('before_delete_post', [$this, 'on_delete_post'], 10, 1);
@@ -46,15 +49,29 @@ final class ASO_Hooks
         if ($post->post_status !== 'publish' || !is_post_type_viewable($post->post_type)) {
             return;
         }
+        $this->purger->purge_post($post_id, (string) get_permalink($post_id));
         $this->sync_post($post);
     }
 
     public function on_wc_update_product(int $product_id): void
     {
+        $this->purger->purge_post($product_id, (string) get_permalink($product_id));
         $post = get_post($product_id);
         if ($post instanceof WP_Post && $post->post_status === 'publish') {
             $this->sync_post($post);
         }
+    }
+
+    public function on_wc_stock_change(int $product_id): void
+    {
+        $parent_id = function_exists('wp_get_post_parent_id') ? (int) wp_get_post_parent_id($product_id) : 0;
+        $target_id = $parent_id > 0 ? $parent_id : $product_id;
+        $this->purger->purge_post($target_id, (string) get_permalink($target_id));
+    }
+
+    public function on_wc_scheduled_sales(): void
+    {
+        $this->purger->purge_all();
     }
 
     public function on_acf_save_post(mixed $post_id): void
@@ -62,6 +79,7 @@ final class ASO_Hooks
         if (!is_numeric($post_id)) {
             return;
         }
+        $this->purger->purge_post((int) $post_id, (string) get_permalink((int) $post_id));
         $post = get_post((int) $post_id);
         if ($post instanceof WP_Post && $post->post_status === 'publish') {
             $this->sync_post($post);

@@ -6,6 +6,13 @@ if (!defined('ABSPATH')) {
 
 final class ASO_Collector
 {
+    private ?ASO_Config $config;
+
+    public function __construct(?ASO_Config $config = null)
+    {
+        $this->config = $config;
+    }
+
     /**
      * Builds WP/WC/ACF Discovery catalog for the Control Plane variable picker.
      *
@@ -51,11 +58,16 @@ final class ASO_Collector
         if (class_exists('WooCommerce')) {
             $fields = array_merge($fields, [
                 ['key' => 'wc.title', 'label' => 'Название товара (WC)', 'source' => 'woocommerce', 'value_type' => 'string'],
-                ['key' => 'wc.price', 'label' => 'Цена товара (WC)', 'source' => 'woocommerce', 'value_type' => 'number'],
-                ['key' => 'wc.sale_price', 'label' => 'Цена со скидкой (WC)', 'source' => 'woocommerce', 'value_type' => 'number'],
+                ['key' => 'wc.price', 'label' => 'Действующая цена для гостя (WC)', 'source' => 'woocommerce', 'value_type' => 'number'],
+                ['key' => 'wc.sale_price', 'label' => 'Активная цена со скидкой (WC)', 'source' => 'woocommerce', 'value_type' => 'number'],
                 ['key' => 'wc.currency', 'label' => 'Валюта (ISO 4217)', 'source' => 'woocommerce', 'value_type' => 'string'],
                 ['key' => 'wc.sku', 'label' => 'Артикул SKU', 'source' => 'woocommerce', 'value_type' => 'string'],
-                ['key' => 'wc.stock_status', 'label' => 'Наличие (Schema URL)', 'source' => 'woocommerce', 'value_type' => 'url'],
+                ['key' => 'wc.gtin', 'label' => 'GTIN / штрихкод', 'source' => 'woocommerce', 'value_type' => 'string'],
+                ['key' => 'wc.brand', 'label' => 'Бренд товара', 'source' => 'woocommerce', 'value_type' => 'string'],
+                ['key' => 'wc.stock_status', 'label' => 'Наличие (InStock/OutOfStock/BackOrder)', 'source' => 'woocommerce', 'value_type' => 'string'],
+                ['key' => 'wc.images', 'label' => 'Галерея изображений (массив URL)', 'source' => 'woocommerce', 'value_type' => 'array'],
+                ['key' => 'wc.rating_value', 'label' => 'Средний рейтинг', 'source' => 'woocommerce', 'value_type' => 'number'],
+                ['key' => 'wc.review_count', 'label' => 'Число отзывов', 'source' => 'woocommerce', 'value_type' => 'number'],
                 ['key' => 'wc.variations', 'label' => 'Вариации товара (массив)', 'source' => 'woocommerce', 'value_type' => 'array'],
             ]);
         }
@@ -159,6 +171,62 @@ final class ASO_Collector
     }
 
     /**
+     * Requirements Ф20, Н6: collects published sample pages filtered to only the fields requested by templates.
+     *
+     * @param array<int, string> $used_fields
+     * @param array<int, array<string, mixed>> $templates
+     * @return array<int, array<string, mixed>>
+     */
+    public function collect_sample_pages(int $limit = 20, array $used_fields = [], array $templates = []): array
+    {
+        $safe_limit = max(1, min(50, $limit));
+        $payloads = $this->collect_all_public_payloads($safe_limit);
+        $results = [];
+
+        foreach ($payloads as $item) {
+            $url = (string) ($item['canonical_url'] ?? home_url('/'));
+            $path = parse_url($url, PHP_URL_PATH);
+            $url_path = is_string($path) && $path !== '' ? $path : '/';
+            $entity_type = (string) ($item['entity_type'] ?? '');
+            $is_front = $entity_type === 'front_page' || $url_path === '/';
+            $context = [
+                'url_path' => $url_path,
+                'is_front_page' => $is_front,
+                'post_type' => $is_front && $entity_type === 'front_page' ? '' : $entity_type,
+                'taxonomies' => [],
+            ];
+            $matched = !empty($templates) ? ASO_Template_Matcher::match($templates, $context) : null;
+
+            $fields = isset($item['fields']) && is_array($item['fields']) ? $item['fields'] : [];
+            if (!empty($used_fields)) {
+                $filtered = [];
+                foreach ($used_fields as $key) {
+                    if (array_key_exists($key, $fields)) {
+                        $filtered[$key] = $fields[$key];
+                    }
+                }
+                // Always retain site.url and page.url for canonical @id resolution.
+                foreach (['site.url', 'page.url'] as $always_key) {
+                    if (array_key_exists($always_key, $fields)) {
+                        $filtered[$always_key] = $fields[$always_key];
+                    }
+                }
+                $fields = $filtered;
+            }
+
+            $results[] = [
+                'url' => $url,
+                'entity_type' => $entity_type,
+                'matched_template_id' => is_array($matched) ? ($matched['id'] ?? null) : null,
+                'matched_template_name' => is_array($matched) ? ($matched['name'] ?? null) : null,
+                'fields' => $fields,
+            ];
+        }
+
+        return $results;
+    }
+
+    /**
      * Collects public fields for a post/page/product (no private PII).
      *
      * @return array<string, mixed>
@@ -189,14 +257,7 @@ final class ASO_Collector
         if ($post->post_type === 'product' && function_exists('wc_get_product')) {
             $product = wc_get_product($post->ID);
             if ($product) {
-                $fields['wc.title'] = $product->get_name();
-                $fields['wc.price'] = $product->get_price() !== '' ? $product->get_price() : $product->get_regular_price();
-                $fields['wc.sale_price'] = $product->get_sale_price();
-                $fields['wc.currency'] = function_exists('get_woocommerce_currency') ? get_woocommerce_currency() : 'USD';
-                $fields['wc.sku'] = $product->get_sku();
-                $fields['wc.stock_status'] = $product->is_in_stock()
-                    ? 'https://schema.org/InStock'
-                    : 'https://schema.org/OutOfStock';
+                $fields = array_merge($fields, $this->collect_woocommerce_fields($product));
             }
         }
 
@@ -219,6 +280,193 @@ final class ASO_Collector
             'is_paginated' => false,
             'fields' => $fields,
         ];
+    }
+
+    /**
+     * Collects live WooCommerce fields matching requirements Ф12–Ф16.
+     *
+     * @param WC_Product $product
+     * @return array<string, mixed>
+     */
+    private function collect_woocommerce_fields($product): array
+    {
+        $fields = [
+            'wc.title' => (string) $product->get_name(),
+            'wc.currency' => function_exists('get_woocommerce_currency') ? (string) get_woocommerce_currency() : 'USD',
+            'wc.sku' => (string) $product->get_sku(),
+            'wc.stock_status' => $this->map_stock_status($product->get_stock_status()),
+        ];
+
+        // Ф12: guest display price respecting tax display settings.
+        $guest_price = function_exists('wc_get_price_to_display')
+            ? wc_get_price_to_display($product)
+            : $product->get_price();
+        if ($guest_price !== '' && is_numeric($guest_price) && (float) $guest_price >= 0) {
+            $fields['wc.price'] = (string) round((float) $guest_price, 2);
+        }
+
+        // Ф13: sale price ONLY when sale is currently active (respects schedule dates).
+        if ($this->is_sale_currently_active($product)) {
+            $raw_sale = $product->get_sale_price();
+            $sale_display = function_exists('wc_get_price_to_display')
+                ? wc_get_price_to_display($product, ['price' => $raw_sale])
+                : $raw_sale;
+            if ($sale_display !== '' && is_numeric($sale_display) && (float) $sale_display >= 0) {
+                $fields['wc.sale_price'] = (string) round((float) $sale_display, 2);
+            }
+        } else {
+            $fields['wc.sale_price'] = '';
+        }
+
+        // Ф16: GTIN from WooCommerce global_unique_id or configured meta key.
+        $gtin = '';
+        if (method_exists($product, 'get_global_unique_id')) {
+            $gtin = trim((string) $product->get_global_unique_id());
+        }
+        if ($gtin === '' && $this->config !== null) {
+            $meta_key = trim((string) $this->config->get('gtin_meta_key', ''));
+            if ($meta_key !== '') {
+                $gtin = trim((string) get_post_meta($product->get_id(), $meta_key, true));
+            }
+        }
+        if ($gtin !== '') {
+            $fields['wc.gtin'] = $gtin;
+        }
+
+        // Ф16: Brand from WooCommerce product_brand taxonomy or configured attribute.
+        $brand = $this->resolve_product_brand($product);
+        if ($brand !== '') {
+            $fields['wc.brand'] = $brand;
+        }
+
+        // Ф16: Gallery images (featured image first, then gallery in shop order).
+        $images = [];
+        $main_img_id = (int) $product->get_image_id();
+        if ($main_img_id > 0) {
+            $url = wp_get_attachment_image_url($main_img_id, 'full');
+            if (is_string($url) && $url !== '') {
+                $images[] = $url;
+            }
+        }
+        if (method_exists($product, 'get_gallery_image_ids')) {
+            foreach ((array) $product->get_gallery_image_ids() as $img_id) {
+                $url = wp_get_attachment_image_url((int) $img_id, 'full');
+                if (is_string($url) && $url !== '' && !in_array($url, $images, true)) {
+                    $images[] = $url;
+                }
+            }
+        }
+        if (!empty($images)) {
+            $fields['wc.images'] = $images;
+        }
+
+        // Ф16: Aggregate rating (omitted when 0 approved reviews).
+        $review_count = (int) $product->get_review_count();
+        $rating_value = (float) $product->get_average_rating();
+        if ($review_count > 0 && $rating_value > 0) {
+            $fields['wc.rating_value'] = (string) round($rating_value, 2);
+            $fields['wc.review_count'] = $review_count;
+        }
+
+        // Ф15: Variable product variations for ProductGroup.
+        if ($product->is_type('variable') && method_exists($product, 'get_children')) {
+            $variations = [];
+            $parent_url = (string) get_permalink($product->get_id());
+            foreach ((array) $product->get_children() as $child_id) {
+                $variation = wc_get_product((int) $child_id);
+                if (!$variation || !$variation->exists() || !$variation->is_purchasable()) {
+                    continue;
+                }
+                $var_price = function_exists('wc_get_price_to_display')
+                    ? wc_get_price_to_display($variation)
+                    : $variation->get_price();
+                if ($var_price === '' || !is_numeric($var_price) || (float) $var_price <= 0) {
+                    continue;
+                }
+                $attrs = method_exists($variation, 'get_variation_attributes')
+                    ? (array) $variation->get_variation_attributes()
+                    : [];
+                $var_url = !empty($attrs) ? add_query_arg($attrs, $parent_url) : $parent_url;
+
+                $var_entry = [
+                    'name' => (string) $variation->get_name(),
+                    'sku' => (string) $variation->get_sku(),
+                    'url' => (string) $var_url,
+                    'price' => (string) round((float) $var_price, 2),
+                    'stock_status' => $this->map_stock_status($variation->get_stock_status()),
+                ];
+                if (method_exists($variation, 'get_global_unique_id')) {
+                    $v_gtin = trim((string) $variation->get_global_unique_id());
+                    if ($v_gtin !== '') {
+                        $var_entry['gtin'] = $v_gtin;
+                    }
+                }
+                $variations[] = $var_entry;
+            }
+            if (!empty($variations)) {
+                $fields['wc.variations'] = $variations;
+            }
+        }
+
+        return $fields;
+    }
+
+    /**
+     * Requirement Ф14: 3-state stock status mapping.
+     */
+    public function map_stock_status(string $wc_status): string
+    {
+        return match (strtolower(trim($wc_status))) {
+            'outofstock' => 'OutOfStock',
+            'onbackorder' => 'BackOrder',
+            default => 'InStock',
+        };
+    }
+
+    /**
+     * Requirement Ф13: checks sale_price dates in site timezone.
+     *
+     * @param WC_Product $product
+     */
+    private function is_sale_currently_active($product): bool
+    {
+        $sale = $product->get_sale_price();
+        if ($sale === '' || !is_numeric($sale)) {
+            return false;
+        }
+        $now = time();
+        $from = method_exists($product, 'get_date_on_sale_from') ? $product->get_date_on_sale_from() : null;
+        if ($from && method_exists($from, 'getTimestamp') && $from->getTimestamp() > $now) {
+            return false;
+        }
+        $to = method_exists($product, 'get_date_on_sale_to') ? $product->get_date_on_sale_to() : null;
+        if ($to && method_exists($to, 'getTimestamp') && $to->getTimestamp() < $now) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * @param WC_Product $product
+     */
+    private function resolve_product_brand($product): string
+    {
+        if (taxonomy_exists('product_brand')) {
+            $terms = get_the_terms($product->get_id(), 'product_brand');
+            if (is_array($terms) && !empty($terms) && isset($terms[0]->name)) {
+                return (string) $terms[0]->name;
+            }
+        }
+        if ($this->config !== null) {
+            $attr = trim((string) $this->config->get('brand_attribute', ''));
+            if ($attr !== '') {
+                $val = $product->get_attribute($attr);
+                if (is_string($val) && trim($val) !== '') {
+                    return trim($val);
+                }
+            }
+        }
+        return '';
     }
 
     /**
