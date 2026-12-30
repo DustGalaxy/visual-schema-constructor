@@ -437,14 +437,43 @@ describe('Standalone Local-First Domain & Direct WP Push', () => {
     );
   });
 
-  it('aborts WP REST push when content.raw is missing and rolls back if script is stripped', async () => {
+  it('checks unfiltered_html before WP REST push, verifies markers, and reports rollback status honestly', async () => {
     const originalFetch = globalThis.fetch;
     try {
-      globalThis.fetch = vi.fn().mockResolvedValueOnce({
+      // 1) Lacks unfiltered_html -> aborts immediately without fetching/modifying the post
+      const noCapFetch = vi.fn().mockResolvedValueOnce({
         ok: true,
         status: 200,
-        json: async () => ({ content: { rendered: '<p>HTML only</p>' } }),
-      }) as unknown as typeof fetch;
+        json: async () => ({ capabilities: { unfiltered_html: false } }),
+      });
+      globalThis.fetch = noCapFetch as unknown as typeof fetch;
+
+      const noCap = await pushViaWpRestApi({
+        siteUrl: 'https://example.com',
+        username: 'editor',
+        appPassword: 'secret',
+        postType: 'pages',
+        postId: '10',
+        renderedScript: '<script type="application/ld+json">{}</script>',
+      });
+      expect(noCap.ok).toBe(false);
+      expect(noCap.message).toContain('unfiltered_html');
+      expect(noCapFetch).toHaveBeenCalledTimes(1);
+
+      // 2) Has unfiltered_html, but content.raw missing -> aborts without writing
+      const missingRawFetch = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: async () => ({ capabilities: { unfiltered_html: true } }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: async () => ({ content: { rendered: '<p>HTML only</p>' } }),
+        });
+      globalThis.fetch = missingRawFetch as unknown as typeof fetch;
 
       const missingRaw = await pushViaWpRestApi({
         siteUrl: 'https://example.com',
@@ -457,26 +486,34 @@ describe('Standalone Local-First Domain & Direct WP Push', () => {
       expect(missingRaw.ok).toBe(false);
       expect(missingRaw.message).toContain('content.raw');
 
-      const fetchMock = vi
+      // 3) Third-party ld+json outside markers does NOT fool verification; failed rollback is reported honestly
+      const thirdPartyScript = '<script type="application/ld+json">{"@type":"WebSite"}</script>';
+      const failedRollbackFetch = vi
         .fn()
         .mockResolvedValueOnce({
           ok: true,
           status: 200,
-          json: async () => ({ content: { raw: 'Original raw content' } }),
+          json: async () => ({ capabilities: { unfiltered_html: true } }),
         })
         .mockResolvedValueOnce({
           ok: true,
           status: 200,
-          json: async () => ({ content: { raw: 'Original raw content {}' } }),
+          json: async () => ({ content: { raw: `${thirdPartyScript}\nOriginal raw` } }),
         })
         .mockResolvedValueOnce({
           ok: true,
           status: 200,
-          json: async () => ({ content: { raw: 'Original raw content' } }),
+          json: async () => ({
+            content: { raw: `${thirdPartyScript}\nOriginal raw\n${MARKER_START}\nstripped\n${MARKER_END}` },
+          }),
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 500,
         });
-      globalThis.fetch = fetchMock as unknown as typeof fetch;
+      globalThis.fetch = failedRollbackFetch as unknown as typeof fetch;
 
-      const stripped = await pushViaWpRestApi({
+      const failedRb = await pushViaWpRestApi({
         siteUrl: 'https://example.com',
         username: 'admin',
         appPassword: 'secret',
@@ -484,10 +521,10 @@ describe('Standalone Local-First Domain & Direct WP Push', () => {
         postId: '10',
         renderedScript: '<script type="application/ld+json">{"@type":"WebPage"}</script>',
       });
-      expect(stripped.ok).toBe(false);
-      expect(stripped.message).toContain('unfiltered_html');
-      expect(fetchMock).toHaveBeenCalledTimes(3);
-      expect(JSON.parse(fetchMock.mock.calls[2][1].body).content).toBe('Original raw content');
+      expect(failedRb.ok).toBe(false);
+      expect(failedRb.message).toContain('НЕ удался');
+      expect(failedRb.message).toContain('HTTP 500');
+      expect(failedRollbackFetch).toHaveBeenCalledTimes(4);
     } finally {
       globalThis.fetch = originalFetch;
     }

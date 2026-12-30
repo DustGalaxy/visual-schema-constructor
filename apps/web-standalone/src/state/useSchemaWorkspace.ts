@@ -121,6 +121,54 @@ function extractPricesById(doc: Record<string, unknown> | null | undefined): Rec
   return out;
 }
 
+function resolvePrimaryProductId(
+  docs: GraphDocument[],
+  vars: Record<string, unknown>,
+  baseHost: string,
+): string | null {
+  for (const doc of docs) {
+    for (const node of doc.nodes) {
+      const rawType = node['@type'];
+      const types = Array.isArray(rawType) ? rawType : rawType ? [rawType] : [];
+      if (!types.includes('Product') || !node['@id']) continue;
+      let resolved = node['@id'].replace(/\{\{\s*([^}|]+?)(?:\s*\|[^}]*)?\s*\}\}/g, (_m, key) => {
+        const parts = String(key).trim().split('.');
+        let cur: unknown = vars;
+        if (Object.prototype.hasOwnProperty.call(vars, String(key).trim())) {
+          cur = vars[String(key).trim()];
+        } else {
+          for (const part of parts) {
+            if (cur && typeof cur === 'object' && part in (cur as Record<string, unknown>)) {
+              cur = (cur as Record<string, unknown>)[part];
+            } else {
+              cur = undefined;
+              break;
+            }
+          }
+        }
+        return typeof cur === 'string' || typeof cur === 'number' ? String(cur) : '';
+      });
+      if (resolved.startsWith('/') && baseHost.trim()) {
+        resolved = `https://${baseHost.trim()}${resolved}`;
+      }
+      // Match normalize_url_with_base: strip utm_* / tracking query params before fragment.
+      try {
+        const u = new URL(resolved);
+        for (const k of Array.from(u.searchParams.keys())) {
+          if (k.startsWith('utm_') || k === 'fbclid' || k === 'gclid') {
+            u.searchParams.delete(k);
+          }
+        }
+        resolved = u.toString();
+      } catch {
+        // leave resolved string as-is
+      }
+      return resolved;
+    }
+  }
+  return null;
+}
+
 export function useSchemaWorkspace(
   siteMode: SiteMode = 'cms',
   activeLkgJsonLd: Record<string, unknown> | null = null,
@@ -245,6 +293,19 @@ export function useSchemaWorkspace(
       const prevNum = previousPrice.trim() ? Number(previousPrice) : null;
       const lkgPrices = extractPricesById(activeLkgJsonLd);
       const hasLkgPrices = Object.keys(lkgPrices).length > 0;
+      let previousPrices: Record<string, number> | undefined;
+      if (hasLkgPrices) {
+        previousPrices = lkgPrices;
+      } else if (prevNum !== null && !Number.isNaN(prevNum)) {
+        const primaryProductId = resolvePrimaryProductId(
+          [templateDoc, overrideDoc, globalDoc],
+          parsedVariables,
+          baseHost,
+        );
+        if (primaryProductId) {
+          previousPrices = { [primaryProductId]: prevNum };
+        }
+      }
       const outcome = compileAndValidate({
         global: globalDoc,
         template: templateDoc,
@@ -252,12 +313,8 @@ export function useSchemaWorkspace(
         variables: parsedVariables,
         base_host: baseHost.trim() || null,
         is_paginated: isPaginated,
-        previous_price: hasLkgPrices
-          ? null
-          : prevNum !== null && !Number.isNaN(prevNum)
-            ? prevNum
-            : null,
-        previous_prices: hasLkgPrices ? lkgPrices : undefined,
+        previous_price: null,
+        previous_prices: previousPrices,
       });
       return { compileOutcome: outcome, compileError: null };
     } catch (err) {

@@ -775,3 +775,226 @@ fn test_qa_report_seven_node_regression_fixture() {
         "{diagnostics:?}"
     );
 }
+
+#[test]
+fn test_retest_offer_catalog_aggregate_offer_price_spec_dot_price_and_verb() {
+    let vocab = SchemaVocab::full_schemaorg().unwrap();
+    let rules = RuleSet::mvp_default().unwrap();
+
+    // 1) Service with hasOfferCatalog -> OfferCatalog -> itemListElement -> Offer { itemOffered } (no price)
+    let service_doc: GraphDocument = serde_json::from_value(json!({
+        "ir_version": 1,
+        "nodes": [{
+            "id": "svc",
+            "@id": "https://example.com/#svc",
+            "@type": "Service",
+            "fields": {
+                "name": "Roofing Services",
+                "hasOfferCatalog": {
+                    "@type": "OfferCatalog",
+                    "name": "Services",
+                    "itemListElement": [{
+                        "@type": "Offer",
+                        "itemOffered": {
+                            "@type": "Service",
+                            "name": "Roof Inspection"
+                        }
+                    }]
+                }
+            }
+        }]
+    }))
+    .unwrap();
+    let svc_out = expect_emitted(
+        compile_and_validate(
+            RawLayers {
+                global: None,
+                template: Some(service_doc),
+                override_doc: None,
+                variables: Map::new(),
+                base_host: None,
+                is_paginated: false,
+                previous_price: None,
+                previous_prices: std::collections::HashMap::new(),
+            },
+            vocab,
+            &rules,
+        )
+        .unwrap(),
+    );
+    assert!(svc_out
+        .diagnostics
+        .iter()
+        .all(|d| d.severity != Severity::Error));
+
+    // 2) Product with AggregateOffer { lowPrice, priceCurrency }
+    let agg_doc: GraphDocument = serde_json::from_value(json!({
+        "ir_version": 1,
+        "nodes": [{
+            "id": "p_agg",
+            "@id": "https://example.com/#p-agg",
+            "@type": "Product",
+            "fields": {
+                "name": "Multi-variant Item",
+                "offers": {
+                    "@type": "AggregateOffer",
+                    "lowPrice": 19.99,
+                    "priceCurrency": "USD"
+                }
+            }
+        }]
+    }))
+    .unwrap();
+    let agg_out = expect_emitted(
+        compile_and_validate(
+            RawLayers {
+                global: None,
+                template: Some(agg_doc),
+                override_doc: None,
+                variables: Map::new(),
+                base_host: None,
+                is_paginated: false,
+                previous_price: None,
+                previous_prices: std::collections::HashMap::new(),
+            },
+            vocab,
+            &rules,
+        )
+        .unwrap(),
+    );
+    assert!(agg_out
+        .diagnostics
+        .iter()
+        .all(|d| d.severity != Severity::Error));
+
+    // 3) Product with Offer { priceSpecification.price }
+    let spec_doc: GraphDocument = serde_json::from_value(json!({
+        "ir_version": 1,
+        "nodes": [{
+            "id": "p_spec",
+            "@id": "https://example.com/#p-spec",
+            "@type": "Product",
+            "fields": {
+                "name": "Spec Item",
+                "offers": {
+                    "@type": "Offer",
+                    "priceSpecification": {
+                        "@type": "UnitPriceSpecification",
+                        "price": 99,
+                        "priceCurrency": "USD"
+                    }
+                }
+            }
+        }]
+    }))
+    .unwrap();
+    let spec_out = expect_emitted(
+        compile_and_validate(
+            RawLayers {
+                global: None,
+                template: Some(spec_doc),
+                override_doc: None,
+                variables: Map::new(),
+                base_host: None,
+                is_paginated: false,
+                previous_price: None,
+                previous_prices: std::collections::HashMap::new(),
+            },
+            vocab,
+            &rules,
+        )
+        .unwrap(),
+    );
+    assert!(spec_out
+        .diagnostics
+        .iter()
+        .all(|d| d.severity != Severity::Error));
+
+    // 4) Offer with "price": "1.299" warns SANITY_AMBIGUOUS_PRICE
+    let dot_doc: GraphDocument = serde_json::from_value(json!({
+        "ir_version": 1,
+        "nodes": [{
+            "id": "p_dot",
+            "@id": "https://example.com/#p-dot",
+            "@type": "Product",
+            "fields": {
+                "name": "EU Price Item",
+                "offers": {
+                    "@type": "Offer",
+                    "price": "1.299",
+                    "priceCurrency": "EUR"
+                }
+            }
+        }]
+    }))
+    .unwrap();
+    let dot_out = expect_emitted(
+        compile_and_validate(
+            RawLayers {
+                global: None,
+                template: Some(dot_doc),
+                override_doc: None,
+                variables: Map::new(),
+                base_host: None,
+                is_paginated: false,
+                previous_price: None,
+                previous_prices: std::collections::HashMap::new(),
+            },
+            vocab,
+            &rules,
+        )
+        .unwrap(),
+    );
+    assert!(
+        dot_out
+            .diagnostics
+            .iter()
+            .any(|d| { d.code == "SANITY_AMBIGUOUS_PRICE" && d.severity == Severity::Warning }),
+        "{:?}",
+        dot_out.diagnostics
+    );
+
+    // 5) Nested AggregateRating missing count emits Error with "requires" (not "recommends")
+    let rating_doc: GraphDocument = serde_json::from_value(json!({
+        "ir_version": 1,
+        "nodes": [{
+            "id": "p_rat",
+            "@id": "https://example.com/#p-rat",
+            "@type": "Product",
+            "fields": {
+                "name": "Rated Item",
+                "aggregateRating": {
+                    "@type": "AggregateRating",
+                    "ratingValue": "4.5"
+                }
+            }
+        }]
+    }))
+    .unwrap();
+    let CompileOutcome::Blocked { diagnostics, .. } = compile_and_validate(
+        RawLayers {
+            global: None,
+            template: Some(rating_doc),
+            override_doc: None,
+            variables: Map::new(),
+            base_host: None,
+            is_paginated: false,
+            previous_price: None,
+            previous_prices: std::collections::HashMap::new(),
+        },
+        vocab,
+        &rules,
+    )
+    .unwrap() else {
+        unreachable!("expected Blocked");
+    };
+    let count_diag = diagnostics
+        .iter()
+        .find(|d| d.code == "RR_MISSING_REQUIRED" && d.severity == Severity::Error)
+        .expect("missing count error");
+    assert!(
+        count_diag.message.contains("requires"),
+        "expected 'requires' in message, got: {}",
+        count_diag.message
+    );
+}

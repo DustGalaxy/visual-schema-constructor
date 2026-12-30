@@ -1,4 +1,4 @@
-import { upsertMarkedScriptBlock } from '../domain/localProject';
+import { MARKER_END, MARKER_START, upsertMarkedScriptBlock } from '../domain/localProject';
 
 export interface WpPushResult {
   ok: boolean;
@@ -142,6 +142,30 @@ export async function pushViaWpRestApi(params: {
   const authHeader = `Basic ${btoa(`${username}:${appPassword}`)}`;
 
   try {
+    // Verify unfiltered_html BEFORE touching the post so we never strip existing scripts/iframes on rollback.
+    const meRes = await fetch(`${base}/wp-json/wp/v2/users/me?context=edit`, {
+      method: 'GET',
+      headers: { Authorization: authHeader },
+    });
+    if (!meRes.ok) {
+      return {
+        ok: false,
+        status: meRes.status,
+        message: `Не удалось проверить права пользователя (/wp/v2/users/me?context=edit, HTTP ${meRes.status}). Отправка отменена до изменения записи.`,
+      };
+    }
+    const me = (await meRes.json()) as {
+      capabilities?: Record<string, boolean>;
+    };
+    if (me.capabilities?.unfiltered_html !== true) {
+      return {
+        ok: false,
+        status: meRes.status,
+        message:
+          'У пользователя WordPress нет права unfiltered_html (проверено через /wp/v2/users/me?context=edit). Отправка отменена до изменения записи.',
+      };
+    }
+
     const getRes = await fetch(`${endpoint}?context=edit`, {
       method: 'GET',
       headers: { Authorization: authHeader },
@@ -191,24 +215,41 @@ export async function pushViaWpRestApi(params: {
       content?: { raw?: string };
     };
     const savedRaw = saved.content?.raw;
-    const hasJsonLdScript =
-      typeof savedRaw === 'string' && /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>/i.test(savedRaw);
+    const hasMarkedJsonLdScript = (() => {
+      if (typeof savedRaw !== 'string') return false;
+      const startIdx = savedRaw.indexOf(MARKER_START);
+      const endIdx = savedRaw.indexOf(MARKER_END);
+      if (startIdx === -1 || endIdx === -1 || endIdx < startIdx) return false;
+      const between = savedRaw.slice(startIdx + MARKER_START.length, endIdx);
+      return /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>/i.test(between);
+    })();
 
-    if (!hasJsonLdScript) {
-      // WordPress stripped the <script> tag (likely missing unfiltered_html capability) — roll back.
-      await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          Authorization: authHeader,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ content: rawContent }),
-      }).catch(() => undefined);
+    if (!hasMarkedJsonLdScript) {
+      let rollbackOk = false;
+      let rollbackDetail = '';
+      try {
+        const rollbackRes = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: authHeader,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ content: rawContent }),
+        });
+        rollbackOk = rollbackRes.ok;
+        if (!rollbackRes.ok) {
+          rollbackDetail = `HTTP ${rollbackRes.status}`;
+        }
+      } catch (rbErr) {
+        rollbackDetail = rbErr instanceof Error ? rbErr.message : String(rbErr);
+      }
+
       return {
         ok: false,
         status: postRes.status,
-        message:
-          'WordPress вырезал тег <script type="application/ld+json"> (вероятно, у пользователя нет права unfiltered_html). Контент записи восстановлен.',
+        message: rollbackOk
+          ? 'WordPress вырезал тег <script type="application/ld+json"> внутри маркеров VSC (вероятно, нет права unfiltered_html). Контент записи восстановлен.'
+          : `WordPress вырезал тег <script type="application/ld+json"> внутри маркеров VSC, и автоматический откат НЕ удался (${rollbackDetail || 'неизвестная ошибка'}). Проверьте запись вручную.`,
       };
     }
 

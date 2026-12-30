@@ -55,8 +55,16 @@
       "kind": "rich_results",
       "verified_at": "2026-12-30",
       "source_url": "https://developers.google.com/search/docs/appearance/structured-data/product-snippet",
-      "required": ["price", "priceCurrency"],
-      "recommended": ["availability", "url"]
+      "required": [],
+      "required_any_of": [["price", "priceSpecification"]],
+      "recommended": ["priceCurrency", "availability", "url"]
+    },
+    "AggregateOffer": {
+      "kind": "rich_results",
+      "verified_at": "2026-12-30",
+      "source_url": "https://developers.google.com/search/docs/appearance/structured-data/product-snippet",
+      "required": ["lowPrice", "priceCurrency"],
+      "recommended": ["highPrice", "offerCount"]
     },
     "AggregateRating": {
       "kind": "rich_results",

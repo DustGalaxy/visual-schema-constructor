@@ -43,6 +43,7 @@ pub fn normalize_url_with_base(
 pub enum PriceParseResult {
     Valid(f64),
     Ambiguous,
+    AmbiguousDot(f64),
     Invalid,
 }
 
@@ -126,7 +127,23 @@ pub fn parse_price(val: &Value) -> PriceParseResult {
             };
 
             match normalized.parse::<f64>() {
-                Ok(p) if p.is_finite() => PriceParseResult::Valid(p),
+                Ok(p) if p.is_finite() => {
+                    if !has_comma && has_dot && normalized.matches('.').count() == 1 {
+                        if let Some((int_part, frac_part)) = normalized.split_once('.') {
+                            let clean_int = int_part.strip_prefix('-').unwrap_or(int_part);
+                            let int_is_nonzero = !clean_int.is_empty()
+                                && clean_int.len() <= 3
+                                && clean_int.bytes().all(|b| b.is_ascii_digit())
+                                && !clean_int.bytes().all(|b| b == b'0');
+                            let frac_is_three_digits = frac_part.len() == 3
+                                && frac_part.bytes().all(|b| b.is_ascii_digit());
+                            if int_is_nonzero && frac_is_three_digits {
+                                return PriceParseResult::AmbiguousDot(p);
+                            }
+                        }
+                    }
+                    PriceParseResult::Valid(p)
+                }
                 _ => PriceParseResult::Invalid,
             }
         }
@@ -138,7 +155,9 @@ pub fn parse_price(val: &Value) -> PriceParseResult {
 pub fn normalize_price(val: &Value) -> Option<f64> {
     match parse_price(val) {
         PriceParseResult::Valid(p) => Some(p),
-        PriceParseResult::Ambiguous | PriceParseResult::Invalid => None,
+        PriceParseResult::Ambiguous
+        | PriceParseResult::AmbiguousDot(_)
+        | PriceParseResult::Invalid => None,
     }
 }
 
@@ -234,6 +253,15 @@ mod tests {
         assert_eq!(
             parse_price(&serde_json::json!("1,299")),
             PriceParseResult::Ambiguous
+        );
+        assert_eq!(
+            parse_price(&serde_json::json!("1.299")),
+            PriceParseResult::AmbiguousDot(1.299)
+        );
+        assert_eq!(normalize_price(&serde_json::json!("1.299")), None);
+        assert_eq!(
+            parse_price(&serde_json::json!("0.125")),
+            PriceParseResult::Valid(0.125)
         );
         assert_eq!(normalize_price(&serde_json::json!("1,299")), None);
         assert_eq!(

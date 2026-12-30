@@ -153,6 +153,7 @@ fn validate_graph(
                     vocab,
                     rules,
                     &node_id,
+                    &types,
                     Some(key.as_str()),
                     &defined_ids,
                     &mut diagnostics,
@@ -160,7 +161,17 @@ fn validate_graph(
             }
         }
 
-        check_type_rules(obj, &types, vocab, rules, &node_id, false, &mut diagnostics);
+        check_type_rules(
+            obj,
+            &types,
+            vocab,
+            rules,
+            &node_id,
+            false,
+            &[],
+            None,
+            &mut diagnostics,
+        );
 
         let node_prev_price = if !previous_prices.is_empty() {
             node_id
@@ -197,10 +208,37 @@ fn collect_defined_ids(val: &Value, out: &mut HashSet<String>) {
     }
 }
 
-fn is_strict_nested_rule_type(ty: &str, vocab: &SchemaVocab) -> bool {
-    vocab.is_subtype_of(ty, "Offer") || vocab.is_subtype_of(ty, "Rating")
+fn is_strict_nested_rule_type(
+    ty: &str,
+    vocab: &SchemaVocab,
+    parent_types: &[String],
+    parent_field: Option<&str>,
+) -> bool {
+    if vocab.is_subtype_of(ty, "Rating") {
+        return true;
+    }
+    if vocab.is_subtype_of(ty, "Offer") || vocab.is_subtype_of(ty, "AggregateOffer") {
+        return parent_field == Some("offers")
+            && parent_types
+                .iter()
+                .any(|pt| vocab.is_subtype_of(pt, "Product"));
+    }
+    false
 }
 
+fn price_spec_has_price(val: &Value) -> bool {
+    match val {
+        Value::Object(obj) => {
+            obj.contains_key("price")
+                || obj.contains_key("minPrice")
+                || obj.contains_key("maxPrice")
+        }
+        Value::Array(arr) => arr.iter().any(price_spec_has_price),
+        _ => false,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn check_type_rules(
     obj: &Map<String, Value>,
     types: &[String],
@@ -208,6 +246,8 @@ fn check_type_rules(
     rules: &RuleSet,
     node_id: &Option<String>,
     is_nested: bool,
+    parent_types: &[String],
+    parent_field: Option<&str>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let mut matched_rule_keys: HashSet<&str> = HashSet::new();
@@ -217,6 +257,15 @@ fn check_type_rules(
             continue;
         };
         if !matched_rule_keys.insert(rule_key) {
+            continue;
+        }
+
+        // Service catalog Offers (`itemOffered` outside Product.offers) do not require a price.
+        let is_catalog_offer = is_nested
+            && rule_key == "Offer"
+            && obj.contains_key("itemOffered")
+            && !is_strict_nested_rule_type(ty, vocab, parent_types, parent_field);
+        if is_catalog_offer {
             continue;
         }
 
@@ -232,51 +281,67 @@ fn check_type_rules(
             "Google Rich Results"
         };
 
-        let required_severity = if is_nested && !is_strict_nested_rule_type(ty, vocab) {
-            Severity::Warning
+        let required_severity =
+            if is_nested && !is_strict_nested_rule_type(ty, vocab, parent_types, parent_field) {
+                Severity::Warning
+            } else {
+                Severity::Error
+            };
+        let verb = if required_severity == Severity::Error {
+            "requires"
         } else {
-            Severity::Error
+            "recommends"
+        };
+        let type_desc = if is_nested {
+            format!("nested type '{ty}'")
+        } else {
+            format!("type '{ty}'")
         };
 
         for req in &rule.required {
             if !obj.contains_key(req) {
-                let message = if is_nested {
-                    format!("{label} recommends '{req}' for nested type '{ty}'")
-                } else {
-                    format!("{label} requires '{req}' for type '{ty}'")
-                };
                 diagnostics.push(Diagnostic {
                     layer,
                     severity: required_severity,
                     code: "RR_MISSING_REQUIRED".to_string(),
                     node_id: node_id.clone(),
                     field: Some(req.clone()),
-                    message,
+                    message: format!("{label} {verb} '{req}' for {type_desc}"),
                 });
             }
         }
 
         for group in &rule.required_any_of {
             if !group.is_empty() && !group.iter().any(|field| obj.contains_key(field)) {
-                let message = if is_nested && required_severity == Severity::Warning {
-                    format!(
-                        "{label} recommends at least one of [{}] for nested type '{ty}'",
-                        group.join(", ")
-                    )
-                } else {
-                    format!(
-                        "{label} requires at least one of [{}] for type '{ty}'",
-                        group.join(", ")
-                    )
-                };
                 diagnostics.push(Diagnostic {
                     layer,
                     severity: required_severity,
                     code: "RR_MISSING_REQUIRED".to_string(),
                     node_id: node_id.clone(),
                     field: group.first().cloned(),
-                    message,
+                    message: format!(
+                        "{label} {verb} at least one of [{}] for {type_desc}",
+                        group.join(", ")
+                    ),
                 });
+            }
+        }
+
+        // For Offer, if priceSpecification is used instead of price, ensure it carries a price value.
+        if rule_key == "Offer" && !obj.contains_key("price") {
+            if let Some(spec) = obj.get("priceSpecification") {
+                if !price_spec_has_price(spec) {
+                    diagnostics.push(Diagnostic {
+                        layer,
+                        severity: required_severity,
+                        code: "RR_MISSING_REQUIRED".to_string(),
+                        node_id: node_id.clone(),
+                        field: Some("price".to_string()),
+                        message: format!(
+                            "{label} {verb} 'price' (or priceSpecification.price) for {type_desc}"
+                        ),
+                    });
+                }
             }
         }
 
@@ -295,11 +360,13 @@ fn check_type_rules(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn validate_nested_object(
     val: &Value,
     vocab: &SchemaVocab,
     rules: &RuleSet,
     parent_node_id: &Option<String>,
+    parent_types: &[String],
     parent_field: Option<&str>,
     defined_ids: &HashSet<String>,
     diagnostics: &mut Vec<Diagnostic>,
@@ -312,6 +379,7 @@ fn validate_nested_object(
                     vocab,
                     rules,
                     parent_node_id,
+                    parent_types,
                     parent_field,
                     defined_ids,
                     diagnostics,
@@ -375,13 +443,24 @@ fn validate_nested_object(
                     vocab,
                     rules,
                     parent_node_id,
+                    &types,
                     Some(key.as_str()),
                     defined_ids,
                     diagnostics,
                 );
             }
 
-            check_type_rules(obj, &types, vocab, rules, parent_node_id, true, diagnostics);
+            check_type_rules(
+                obj,
+                &types,
+                vocab,
+                rules,
+                parent_node_id,
+                true,
+                parent_types,
+                parent_field,
+                diagnostics,
+            );
         }
         _ => {}
     }
@@ -487,6 +566,41 @@ fn check_price_sanity(
                             field: Some("price".to_string()),
                             message: "Ambiguous price format (single comma with 3 digits); use dot decimal format like 1299.00".to_string(),
                         });
+                    }
+                    PriceParseResult::AmbiguousDot(p) => {
+                        diagnostics.push(Diagnostic {
+                            layer: GateLayer::SecuritySanity,
+                            severity: Severity::Warning,
+                            code: "SANITY_AMBIGUOUS_PRICE".to_string(),
+                            node_id: node_id.clone(),
+                            field: Some("price".to_string()),
+                            message: format!(
+                                "Ambiguous price format ({p} has 3 digits after dot); if this is a whole amount in EU/EUR format, use 1299.00"
+                            ),
+                        });
+                        if p < 0.0 {
+                            diagnostics.push(Diagnostic {
+                                layer: GateLayer::SecuritySanity,
+                                severity: Severity::Error,
+                                code: "SANITY_INVALID_PRICE".to_string(),
+                                node_id: node_id.clone(),
+                                field: Some("price".to_string()),
+                                message: format!("Price must be >= 0, got {p}"),
+                            });
+                        } else if let Some(prev) = previous_price {
+                            if prev > 0.0 && (p < prev * 0.5 || p > prev * 3.0) {
+                                diagnostics.push(Diagnostic {
+                                    layer: GateLayer::SecuritySanity,
+                                    severity: Severity::Warning,
+                                    code: "SANITY_PRICE_ANOMALY".to_string(),
+                                    node_id: node_id.clone(),
+                                    field: Some("price".to_string()),
+                                    message: format!(
+                                        "Price {p} differs sharply from previous LKG price {prev}"
+                                    ),
+                                });
+                            }
+                        }
                     }
                     PriceParseResult::Valid(p) if p < 0.0 => {
                         diagnostics.push(Diagnostic {
