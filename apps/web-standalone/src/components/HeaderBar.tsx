@@ -18,7 +18,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { LocalProjectRecord, SiteMode } from '../domain/localProject';
 import type { CompileOutcome } from '../domain/types';
 import { NotionSelect } from './NotionSelect';
@@ -80,11 +80,49 @@ export function HeaderBar({
 }: HeaderBarProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fileMenuRef = useRef<HTMLDivElement>(null);
+  const fileTriggerRef = useRef<HTMLButtonElement>(null);
   const fontMenuRef = useRef<HTMLDivElement>(null);
+  const fontTriggerRef = useRef<HTMLButtonElement>(null);
 
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [fontMenuOpen, setFontMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [fileMenuStyle, setFileMenuStyle] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
+  const [fontMenuStyle, setFontMenuStyle] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
+
+  const computePopoverStyle = useCallback((trigger: HTMLButtonElement | null, desiredWidth: number) => {
+    if (!trigger) return null;
+    const rect = trigger.getBoundingClientRect();
+    const viewportW = window.innerWidth;
+    const viewportH = window.innerHeight;
+    const width = Math.min(desiredWidth, Math.max(160, viewportW - 16));
+    const left = Math.max(8, Math.min(rect.right - width, viewportW - width - 8));
+    const top = Math.max(8, rect.bottom + 4);
+    const maxHeight = Math.max(160, viewportH - top - 12);
+    return { top, left, width, maxHeight };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (fileMenuOpen) {
+      setFileMenuStyle(computePopoverStyle(fileTriggerRef.current, 224));
+    }
+  }, [fileMenuOpen, computePopoverStyle]);
+
+  useLayoutEffect(() => {
+    if (fontMenuOpen) {
+      setFontMenuStyle(computePopoverStyle(fontTriggerRef.current, 256));
+    }
+  }, [fontMenuOpen, computePopoverStyle]);
 
   const canExport = compileOutcome?.status === 'emitted';
   const isBlocked = compileOutcome?.status === 'blocked';
@@ -113,13 +151,23 @@ export function HeaderBar({
         setFontMenuOpen(false);
       }
     };
+    const onResize = () => {
+      if (fileMenuOpen) {
+        setFileMenuStyle(computePopoverStyle(fileTriggerRef.current, 224));
+      }
+      if (fontMenuOpen) {
+        setFontMenuStyle(computePopoverStyle(fontTriggerRef.current, 256));
+      }
+    };
     document.addEventListener('mousedown', onDocClick);
     document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onResize);
     return () => {
       document.removeEventListener('mousedown', onDocClick);
       document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onResize);
     };
-  }, [fileMenuOpen, fontMenuOpen]);
+  }, [fileMenuOpen, fontMenuOpen, computePopoverStyle]);
 
   return (
     <header className="flex min-h-[46px] flex-wrap items-center justify-between gap-2 border-b border-notion-border bg-notion-bg px-3.5 py-1.5">
@@ -184,6 +232,7 @@ export function HeaderBar({
         {/* File Dropdown */}
         <div ref={fileMenuRef} className="relative">
           <button
+            ref={fileTriggerRef}
             type="button"
             onClick={() => {
               setFontMenuOpen(false);
@@ -199,8 +248,18 @@ export function HeaderBar({
             <ChevronDown className="h-3 w-3" />
           </button>
 
-          {fileMenuOpen && (
-            <div className="absolute right-0 top-full z-40 mt-1 w-56 rounded-lg border border-notion-border-strong bg-notion-elevated p-1 shadow-xl">
+          {fileMenuOpen && fileMenuStyle && (
+            <div
+              style={{
+                position: 'fixed',
+                top: fileMenuStyle.top,
+                left: fileMenuStyle.left,
+                width: fileMenuStyle.width,
+                maxHeight: fileMenuStyle.maxHeight,
+                overflowY: 'auto',
+              }}
+              className="z-50 rounded-lg border border-notion-border-strong bg-notion-elevated p-1 shadow-xl"
+            >
               <button
                 type="button"
                 onClick={() => {
@@ -355,6 +414,7 @@ export function HeaderBar({
         {/* Typography Settings Popover (Aa) */}
         <div ref={fontMenuRef} className="relative">
           <button
+            ref={fontTriggerRef}
             type="button"
             onClick={() => {
               setFileMenuOpen(false);
@@ -371,8 +431,18 @@ export function HeaderBar({
             Aa
           </button>
 
-          {fontMenuOpen && (
-            <div className="absolute right-0 top-full z-40 mt-1 w-64 space-y-3 rounded-lg border border-notion-border-strong bg-notion-elevated p-3 shadow-xl">
+          {fontMenuOpen && fontMenuStyle && (
+            <div
+              style={{
+                position: 'fixed',
+                top: fontMenuStyle.top,
+                left: fontMenuStyle.left,
+                width: fontMenuStyle.width,
+                maxHeight: fontMenuStyle.maxHeight,
+                overflowY: 'auto',
+              }}
+              className="z-50 space-y-3 rounded-lg border border-notion-border-strong bg-notion-elevated p-3 shadow-xl"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-notion-text">Размер текста</span>
                 <button

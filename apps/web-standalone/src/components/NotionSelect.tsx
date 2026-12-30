@@ -68,6 +68,7 @@ export function NotionSelect({
     left: number;
     minWidth: number;
     maxWidth: number;
+    maxHeight: number;
   } | null>(null);
 
   const selectedOption = options.find((opt) => opt.value === value);
@@ -89,18 +90,23 @@ export function NotionSelect({
     const viewportW = window.innerWidth;
     const viewportH = window.innerHeight;
     const desiredMin = Math.max(rect.width, menuMinWidth ?? 0);
-    const maxWidth = Math.min(360, viewportW - 16);
+    const maxWidth = Math.max(160, Math.min(360, viewportW - 16));
     const effectiveMin = Math.min(desiredMin, maxWidth);
+    const renderedW = Math.min(
+      Math.max(effectiveMin, menuRef.current?.offsetWidth ?? 0),
+      maxWidth,
+    );
 
-    let left = align === 'right' ? rect.right - effectiveMin : rect.left;
-    if (left + effectiveMin > viewportW - 8) {
-      left = Math.max(8, viewportW - effectiveMin - 8);
+    let left = align === 'right' ? rect.right - renderedW : rect.left;
+    if (left + renderedW > viewportW - 8) {
+      left = Math.max(8, viewportW - renderedW - 8);
     }
     if (left < 8) left = 8;
 
     const spaceBelow = viewportH - rect.bottom - gap - 8;
     const spaceAbove = rect.top - gap - 8;
     const openUp = spaceBelow < 180 && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(120, Math.min(260, openUp ? spaceAbove : spaceBelow));
 
     if (openUp) {
       setMenuStyle({
@@ -108,6 +114,7 @@ export function NotionSelect({
         left,
         minWidth: effectiveMin,
         maxWidth,
+        maxHeight,
       });
     } else {
       setMenuStyle({
@@ -115,6 +122,7 @@ export function NotionSelect({
         left,
         minWidth: effectiveMin,
         maxWidth,
+        maxHeight,
       });
     }
   }, [align, menuMinWidth]);
@@ -125,10 +133,12 @@ export function NotionSelect({
       return;
     }
     updatePosition();
+    const rafId = window.requestAnimationFrame(() => updatePosition());
     setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0);
     if (searchable) {
       window.setTimeout(() => searchInputRef.current?.focus(), 0);
     }
+    return () => window.cancelAnimationFrame(rafId);
   }, [open, selectedIndex, searchable, updatePosition]);
 
   useEffect(() => {
@@ -146,22 +156,25 @@ export function NotionSelect({
         triggerRef.current?.focus();
       }
     };
-    const onScrollOrResize = (event: Event) => {
+    const onScroll = (event: Event) => {
       if (menuRef.current?.contains(event.target as Node)) return;
       setOpen(false);
+    };
+    const onResize = () => {
+      updatePosition();
     };
 
     document.addEventListener('mousedown', onDocClick);
     document.addEventListener('keydown', onKeyDown);
-    window.addEventListener('resize', onScrollOrResize);
-    window.addEventListener('scroll', onScrollOrResize, true);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('scroll', onScroll, true);
     return () => {
       document.removeEventListener('mousedown', onDocClick);
       document.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('resize', onScrollOrResize);
-      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('scroll', onScroll, true);
     };
-  }, [open]);
+  }, [open, updatePosition]);
 
   const commitValue = (nextValue: string) => {
     setOpen(false);
@@ -234,11 +247,12 @@ export function NotionSelect({
               left: menuStyle.left,
               minWidth: menuStyle.minWidth,
               maxWidth: menuStyle.maxWidth,
+              maxHeight: menuStyle.maxHeight,
             }}
             onClick={(e) => {
               if (stopPropagation) e.stopPropagation();
             }}
-            className="z-50 flex max-h-64 flex-col overflow-hidden rounded-lg border border-notion-border-strong bg-notion-elevated p-1 shadow-xl"
+            className="z-50 flex flex-col overflow-hidden rounded-lg border border-notion-border-strong bg-notion-elevated p-1 shadow-xl"
           >
             {searchable && (
               <div className="mb-1 shrink-0 border-b border-notion-border pb-1">

@@ -1,5 +1,6 @@
 import { Info } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { getFieldHint } from '../domain/fieldHints';
 
 interface FieldHintTooltipProps {
@@ -22,6 +23,12 @@ export function FieldHintTooltip({
   const [hoverOpen, setHoverOpen] = useState(false);
   const [pinnedOpen, setPinnedOpen] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [tooltipStyle, setTooltipStyle] = useState<{
+    top: number;
+    left: number;
+    width: number;
+  } | null>(null);
 
   const cancelCloseTimer = () => {
     if (closeTimerRef.current !== null) {
@@ -46,6 +53,29 @@ export function FieldHintTooltip({
   useEffect(() => cancelCloseTimer, []);
 
   const isOpen = hoverOpen || pinnedOpen;
+
+  const updateTooltipPosition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const viewportW = window.innerWidth;
+    const width = Math.min(288, Math.max(180, viewportW - 16));
+    const left = Math.max(8, Math.min(rect.left, viewportW - width - 8));
+    const top = Math.max(8, rect.bottom + 6);
+    setTooltipStyle({ top, left, width });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (isOpen) {
+      updateTooltipPosition();
+    }
+  }, [isOpen, updateTooltipPosition]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    window.addEventListener('resize', updateTooltipPosition);
+    return () => window.removeEventListener('resize', updateTooltipPosition);
+  }, [isOpen, updateTooltipPosition]);
   const hint = getFieldHint(fieldKey, schemaType, ranges);
   const rangeText = ranges && ranges.length > 0 ? ranges.join(' | ') : undefined;
 
@@ -56,6 +86,7 @@ export function FieldHintTooltip({
       onMouseLeave={handleMouseLeave}
     >
       <button
+        ref={triggerRef}
         type="button"
         onClick={(e) => {
           e.stopPropagation();
@@ -73,18 +104,25 @@ export function FieldHintTooltip({
         />
       </button>
 
-      {isOpen && (
-        /* Invisible padding bridge removes the hover dead-zone between trigger and tooltip */
-        <div
-          className="absolute left-0 top-full z-40 pt-1.5"
-          onMouseEnter={handleMouseEnter}
-          onMouseLeave={handleMouseLeave}
-          onClick={(e) => e.stopPropagation()}
-        >
+      {isOpen &&
+        tooltipStyle &&
+        createPortal(
           <div
-            role="tooltip"
-            className="w-72 max-w-[calc(100vw-2rem)] rounded-lg border border-notion-border bg-notion-elevated p-2.5 text-left shadow-lg"
+            style={{
+              position: 'fixed',
+              top: tooltipStyle.top,
+              left: tooltipStyle.left,
+              width: tooltipStyle.width,
+            }}
+            className="z-50"
+            onMouseEnter={handleMouseEnter}
+            onMouseLeave={handleMouseLeave}
+            onClick={(e) => e.stopPropagation()}
           >
+            <div
+              role="tooltip"
+              className="w-full rounded-lg border border-notion-border bg-notion-elevated p-2.5 text-left shadow-lg"
+            >
             <div className="mb-1 flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate font-mono text-[0.6875rem] font-semibold text-notion-text">
@@ -129,8 +167,9 @@ export function FieldHintTooltip({
               </div>
             )}
           </div>
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
     </div>
   );
 }
