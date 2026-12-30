@@ -57,8 +57,17 @@
   --notion-gray-border: light-dark(#d4d4ce, #464644);
 
   /* Browser UI theming */
+  --scrollbar-thumb: light-dark(rgba(55, 53, 47, 0.36), rgba(255, 255, 255, 0.28));
+  --scrollbar-thumb-hover: light-dark(rgba(55, 53, 47, 0.58), rgba(255, 255, 255, 0.46));
   accent-color: var(--notion-accent);
-  scrollbar-color: light-dark(#b0b0a9, #5a5a55) transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+
+  /* Unified thin chevron for <select> controls */
+  --select-chevron: light-dark(
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23696863' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238e8e89' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E")
+  );
 }
 
 @theme inline {
@@ -104,6 +113,66 @@ body {
   font-family: var(--font-sans);
   background-color: var(--notion-bg);
   color: var(--notion-text);
+}
+
+@layer base {
+  select {
+    -webkit-appearance: none !important;
+    -moz-appearance: none !important;
+    appearance: none !important;
+    background-color: var(--notion-elevated);
+    color: var(--notion-text);
+    background-image: var(--select-chevron) !important;
+    background-repeat: no-repeat !important;
+    background-position: right 0.45rem center !important;
+    background-size: 0.75rem 0.75rem !important;
+    padding-right: 1.5rem !important;
+  }
+
+  select::-ms-expand {
+    display: none;
+  }
+
+  select::picker-icon {
+    display: none;
+  }
+
+  option,
+  optgroup {
+    background-color: var(--notion-elevated);
+    color: var(--notion-text);
+  }
+}
+
+/* Hide native scrollbars where OverlayScrollArea renders a zero-width floating thumb */
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* Fallback for browsers without standard scrollbar-color */
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    border-radius: 9999px;
+    background: var(--scrollbar-thumb);
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
 }
 
 /* Native <dialog> scroll containment (Modern Web Guidance) */

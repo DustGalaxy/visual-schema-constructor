@@ -7,7 +7,9 @@ import {
   serializeProjectFile,
   type LocalProjectRecord,
   type LocalSnapshotRecord,
+  type SiteMode,
   type SnapshotDiff,
+  type SnapshotWorkspaceState,
 } from '../domain/localProject';
 import { BLUEPRINT_PRESETS } from '../domain/presets';
 import type { BlueprintPreset, CompileOutcome, GraphDocument, TemplateEntry } from '../domain/types';
@@ -47,7 +49,10 @@ function loadStoredState(): StoredState {
         : parsed.projects[0].id;
     return {
       activeProjectId,
-      projects: parsed.projects,
+      projects: parsed.projects.map((p) => ({
+        ...p,
+        siteMode: p.siteMode === 'static' || p.siteMode === 'cms' ? p.siteMode : 'cms',
+      })),
     };
   } catch {
     return createInitialState();
@@ -82,7 +87,12 @@ export function useLocalProjects() {
   );
 
   const createProject = useCallback(
-    (input: { name: string; allowedHost: string; blueprint: BlueprintPreset | null }) => {
+    (input: {
+      name: string;
+      allowedHost: string;
+      siteMode?: SiteMode;
+      blueprint: BlueprintPreset | null;
+    }) => {
       setLastError(null);
       const created = createLocalProjectFromBlueprint(input);
       updateStore((prev) => ({
@@ -107,6 +117,30 @@ export function useLocalProjects() {
       return target;
     },
     [store.projects, updateStore],
+  );
+
+  const setActiveProjectSiteMode = useCallback(
+    (siteMode: SiteMode) => {
+      if (!activeProject) return;
+      updateStore((prev) => ({
+        ...prev,
+        projects: prev.projects.map((p) =>
+          p.id === activeProject.id
+            ? {
+                ...p,
+                siteMode,
+                updated_at: new Date().toISOString(),
+              }
+            : p,
+        ),
+      }));
+      setLastNotice(
+        siteMode === 'static'
+          ? 'Режим проекта: Обычный сайт (без переменных и WP)'
+          : 'Режим проекта: CMS / WordPress',
+      );
+    },
+    [activeProject, updateStore],
   );
 
   const deleteProject = useCallback(
@@ -155,7 +189,10 @@ export function useLocalProjects() {
   );
 
   const publishLocalSnapshot = useCallback(
-    (compileOutcome: CompileOutcome | null): LocalSnapshotRecord | null => {
+    (
+      compileOutcome: CompileOutcome | null,
+      workspaceOverride?: SnapshotWorkspaceState,
+    ): LocalSnapshotRecord | null => {
       setLastError(null);
       if (!activeProject) {
         setLastError('Нет активного проекта.');
@@ -165,6 +202,20 @@ export function useLocalProjects() {
         setLastError('Релиз заблокирован Pre-publish Gate. Исправьте ошибки валидации.');
         return null;
       }
+
+      const workspace: SnapshotWorkspaceState = structuredClone(
+        workspaceOverride ?? {
+          allowed_host: activeProject.allowed_host,
+          page_url: activeProject.page_url,
+          globalDoc: activeProject.globalDoc,
+          templates: activeProject.templates,
+          activeTemplateId: activeProject.activeTemplateId,
+          overrideDoc: activeProject.overrideDoc,
+          variables: activeProject.variables,
+          isPaginated: activeProject.isPaginated,
+          previousPrice: activeProject.previousPrice,
+        },
+      );
 
       const maxVer = activeProject.snapshots.reduce((max, s) => Math.max(max, s.version), 0);
       const snapshot: LocalSnapshotRecord = {
@@ -176,6 +227,7 @@ export function useLocalProjects() {
         gate_status: compileOutcome.gate_status,
         gate_report: compileOutcome.diagnostics,
         created_at: new Date().toISOString(),
+        workspace,
       };
 
       updateStore((prev) => ({
@@ -198,7 +250,9 @@ export function useLocalProjects() {
   );
 
   const rollbackLocalSnapshot = useCallback(
-    (snapshotId: string): LocalSnapshotRecord | null => {
+    (
+      snapshotId: string,
+    ): { snapshot: LocalSnapshotRecord; restoredProject: LocalProjectRecord | null } | null => {
       setLastError(null);
       if (!activeProject) return null;
       const target = activeProject.snapshots.find((s) => s.id === snapshotId) ?? null;
@@ -206,20 +260,46 @@ export function useLocalProjects() {
         setLastError('Снапшот не найден.');
         return null;
       }
+
+      const now = new Date().toISOString();
+      let restoredProject: LocalProjectRecord | null = null;
+      if (target.workspace) {
+        const ws = structuredClone(target.workspace);
+        restoredProject = {
+          ...activeProject,
+          ...ws,
+          activeLkgSnapshotId: target.id,
+          updated_at: now,
+        };
+      }
+
       updateStore((prev) => ({
         ...prev,
-        projects: prev.projects.map((p) =>
-          p.id === activeProject.id
-            ? {
-                ...p,
-                activeLkgSnapshotId: target.id,
-                updated_at: new Date().toISOString(),
-              }
-            : p,
-        ),
+        projects: prev.projects.map((p) => {
+          if (p.id !== activeProject.id) return p;
+          if (target.workspace) {
+            const ws = structuredClone(target.workspace);
+            return {
+              ...p,
+              ...ws,
+              activeLkgSnapshotId: target.id,
+              updated_at: now,
+            };
+          }
+          return {
+            ...p,
+            activeLkgSnapshotId: target.id,
+            updated_at: now,
+          };
+        }),
       }));
-      setLastNotice(`Активный LKG переключён на v${target.version}`);
-      return target;
+
+      setLastNotice(
+        restoredProject
+          ? `Откат выполнен: восстановлена версия v${target.version}`
+          : `Активный LKG переключён на v${target.version} (снимок создан до поддержки полного отката редактора)`,
+      );
+      return { snapshot: target, restoredProject };
     },
     [activeProject, updateStore],
   );
@@ -295,6 +375,7 @@ export function useLocalProjects() {
     }, []),
     createProject,
     selectProject,
+    setActiveProjectSiteMode,
     deleteProject,
     syncActiveWorkspace,
     publishLocalSnapshot,

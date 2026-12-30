@@ -1,5 +1,5 @@
-import { Code2, SlidersHorizontal } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Code2, PanelLeft, PanelRight, SlidersHorizontal } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HeaderBar } from './components/HeaderBar';
 import { ImportJsonLdDialog } from './components/ImportJsonLdDialog';
 import { JsonDslEditor } from './components/JsonDslEditor';
@@ -11,7 +11,7 @@ import { PropertyInspector } from './components/PropertyInspector';
 import { ReleasesPanel, type WpPushFeedback } from './components/ReleasesPanel';
 import { VariablesPanel } from './components/VariablesPanel';
 import { LAYER_META } from './domain/layerMeta';
-import type { LocalProjectRecord, SnapshotDiff } from './domain/localProject';
+import type { LocalProjectRecord, SiteMode, SnapshotDiff } from './domain/localProject';
 import { BLUEPRINT_PRESETS } from './domain/presets';
 import { pushViaPluginWebhook, pushViaWpRestApi } from './engine/wpDirectPush';
 import { useColorScheme } from './state/useColorScheme';
@@ -20,13 +20,21 @@ import {
   type EphemeralWpCredentials,
 } from './state/useEphemeralWpSession';
 import { useLocalProjects } from './state/useLocalProjects';
+import { usePanelLayout } from './state/usePanelLayout';
 import { useSchemaWorkspace } from './state/useSchemaWorkspace';
+import { useTypographySettings } from './state/useTypographySettings';
 
 export function App() {
-  const { state, actions } = useSchemaWorkspace();
   const localProjects = useLocalProjects();
+  const siteMode: SiteMode = localProjects.activeProject?.siteMode ?? 'cms';
+  const { state, actions } = useSchemaWorkspace(siteMode);
   const wpSession = useEphemeralWpSession();
   const { resolvedScheme, monacoTheme, toggleColorScheme } = useColorScheme();
+  const typography = useTypographySettings();
+  const panelLayout = usePanelLayout();
+
+  const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
+  const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
 
   const [importOpen, setImportOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -44,10 +52,10 @@ export function App() {
         baseHost: proj.allowed_host,
         globalDoc: proj.globalDoc,
         templates: proj.templates,
+        activeTemplateId: proj.activeTemplateId,
         overrideDoc: proj.overrideDoc,
         variables: proj.variables,
       });
-      actions.setPageUrl(proj.page_url);
       actions.setIsPaginated(proj.isPaginated);
       actions.setPreviousPrice(proj.previousPrice !== null ? String(proj.previousPrice) : '');
       if (proj.snapshots.length >= 2) {
@@ -118,9 +126,33 @@ export function App() {
     if (selected) hydrateFromProject(selected);
   };
 
+  const filteredVariables = useMemo(
+    () =>
+      siteMode === 'static'
+        ? state.availableVariables.filter(
+            (v) => !v.startsWith('wp.') && !v.startsWith('wc.') && !v.startsWith('acf.'),
+          )
+        : state.availableVariables,
+    [siteMode, state.availableVariables],
+  );
+
+  useEffect(() => {
+    if (siteMode === 'static' && state.activeTab === 'override') {
+      actions.switchTab('template');
+    }
+  }, [siteMode, state.activeTab, actions]);
+
+  useEffect(() => {
+    if (panelLayout.isCompactViewport) {
+      setLeftDrawerOpen(false);
+      setRightDrawerOpen(false);
+    }
+  }, [panelLayout.isCompactViewport]);
+
   const handleCreateProject = async (input: {
     name: string;
     allowedHost: string;
+    siteMode: SiteMode;
     blueprint: (typeof BLUEPRINT_PRESETS)[number] | null;
   }) => {
     const created = localProjects.createProject(input);
@@ -151,13 +183,41 @@ export function App() {
   const handlePublishLocal = () => {
     setOutputCollapsed(false);
     setOutputTab('releases');
-    const snap = localProjects.publishLocalSnapshot(state.compileOutcome);
-    if (snap && localProjects.activeProject && localProjects.activeProject.snapshots.length >= 1) {
-      const prevSnap = localProjects.activeProject.snapshots[0];
-      if (prevSnap) {
-        const nextDiff = localProjects.computeDiff(prevSnap.version, snap.version);
-        if (nextDiff) setDiff(nextDiff);
+
+    let parsedVars: Record<string, unknown> = {};
+    try {
+      const candidate = JSON.parse(state.variablesText || '{}') as unknown;
+      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+        parsedVars = candidate as Record<string, unknown>;
       }
+    } catch {
+      parsedVars = localProjects.activeProject?.variables ?? {};
+    }
+    const prevPriceNum =
+      state.previousPrice.trim() !== '' && Number.isFinite(Number(state.previousPrice))
+        ? Number(state.previousPrice)
+        : null;
+
+    const liveWorkspace = {
+      allowed_host: state.baseHost,
+      page_url: state.pageUrl,
+      globalDoc: state.globalDoc,
+      templates: state.templates,
+      activeTemplateId: state.activeTemplate.id,
+      overrideDoc: state.overrideDoc,
+      variables: parsedVars,
+      isPaginated: state.isPaginated,
+      previousPrice: prevPriceNum,
+    };
+
+    const prevLatest = localProjects.activeProject?.snapshots[0] ?? null;
+    const snap = localProjects.publishLocalSnapshot(state.compileOutcome, liveWorkspace);
+    if (snap && prevLatest) {
+      setDiff({
+        from_version: prevLatest.version,
+        to_version: snap.version,
+        lines: [],
+      });
     }
   };
 
@@ -252,19 +312,27 @@ export function App() {
       ? `Весь сайт · ${state.baseHost}`
       : activeLayerKey === 'override'
         ? `URL · ${state.pageUrl}`
-        : `Шаблон «${state.activeTemplate.name}» · ${state.activeTemplate.matchRule}`;
+        : siteMode === 'static'
+          ? `Страница «${state.activeTemplate.name}» · ${state.activeTemplate.matchRule}`
+          : `Шаблон «${state.activeTemplate.name}» · ${state.activeTemplate.matchRule}`;
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-notion-bg text-notion-text">
       <HeaderBar
         ready={state.ready}
-        activeLkgVersion={localProjects.activeLkgVersion}
         projects={localProjects.projects}
         activeProjectId={localProjects.activeProject?.id ?? null}
         baseHost={state.baseHost}
         compileOutcome={state.compileOutcome}
         copied={copied}
         colorScheme={resolvedScheme}
+        siteMode={siteMode}
+        uiFontSize={typography.uiFontSize}
+        codeFontSize={typography.codeFontSize}
+        onChangeSiteMode={localProjects.setActiveProjectSiteMode}
+        onChangeUiFontSize={typography.setUiFontSize}
+        onChangeCodeFontSize={typography.setCodeFontSize}
+        onResetTypography={typography.resetTypography}
         onToggleTheme={toggleColorScheme}
         onSelectProject={handleSelectProject}
         onOpenNewProject={() => setNewProjectOpen(true)}
@@ -279,81 +347,175 @@ export function App() {
         onDownloadHtml={handleDownloadHtml}
       />
 
-      <div className="flex min-h-0 flex-1">
-        <LayerSidebar
-          activeTab={state.activeTab}
-          globalTree={state.globalTree}
-          templateTrees={state.templateTrees}
-          activeTemplateId={state.activeTemplate.id}
-          overrideTree={state.overrideTree}
-          globalNodes={state.globalDoc.nodes}
-          templateNodes={state.templateDoc.nodes}
-          baseHost={state.baseHost}
-          pageUrl={state.pageUrl}
-          variablesCount={state.availableVariables.length}
-          selectedBlockPath={state.selectedBlockPath}
-          onSwitchTab={actions.switchTab}
-          onSelectLayerBlock={actions.selectLayerBlock}
-          onSelectTemplate={actions.selectTemplate}
-          onSelectTemplateBlock={actions.selectTemplateBlock}
-          onAddTemplate={actions.addTemplate}
-          onUpdateTemplateMeta={actions.updateTemplateMeta}
-          onDeleteTemplate={actions.deleteTemplate}
-          onAddNodeToLayer={actions.addNodeToLayer}
-          onAddNodeToTemplate={actions.addNodeToTemplate}
-          onAddOverrideForTarget={actions.addOverrideForTarget}
-          onDeleteBlockInLayer={actions.deleteBlockInLayer}
-          onDeleteBlockInTemplate={actions.deleteBlockInTemplate}
-          onChangePageUrl={actions.setPageUrl}
-          onJumpToIdRef={actions.jumpToIdRef}
-          onOpenGuide={() => setGuideOpen(true)}
-        />
+      <div className="relative flex min-h-0 flex-1">
+        {/* Transparent overlay while dragging splitters so Monaco never swallows pointermove */}
+        {panelLayout.dragMode && (
+          <div
+            className={`fixed inset-0 z-50 ${
+              panelLayout.dragMode === 'gate' ? 'cursor-row-resize' : 'cursor-col-resize'
+            }`}
+          />
+        )}
+
+        {/* Compact viewport backdrop for overlay drawers */}
+        {panelLayout.isCompactViewport && (leftDrawerOpen || rightDrawerOpen) && (
+          <div
+            onClick={() => {
+              setLeftDrawerOpen(false);
+              setRightDrawerOpen(false);
+            }}
+            className="absolute inset-0 z-30 bg-black/40 backdrop-blur-[1px]"
+          />
+        )}
+
+        {(!panelLayout.isCompactViewport || leftDrawerOpen) && (
+          <div
+            className={
+              panelLayout.isCompactViewport
+                ? 'absolute inset-y-0 left-0 z-40 shadow-2xl'
+                : 'flex shrink-0'
+            }
+          >
+            <LayerSidebar
+              activeTab={state.activeTab}
+              globalTree={state.globalTree}
+              templateTrees={state.templateTrees}
+              activeTemplateId={state.activeTemplate.id}
+              overrideTree={state.overrideTree}
+              globalNodes={state.globalDoc.nodes}
+              templateNodes={state.templateDoc.nodes}
+              baseHost={state.baseHost}
+              pageUrl={state.pageUrl}
+              variablesCount={filteredVariables.length}
+              width={panelLayout.leftWidth}
+              siteMode={siteMode}
+              selectedBlockPath={state.selectedBlockPath}
+              onSwitchTab={(tab) => {
+                actions.switchTab(tab);
+                if (panelLayout.isCompactViewport) setLeftDrawerOpen(false);
+              }}
+              onSelectLayerBlock={(layer, path) => {
+                actions.selectLayerBlock(layer, path);
+                if (panelLayout.isCompactViewport) setLeftDrawerOpen(false);
+              }}
+              onSelectTemplate={actions.selectTemplate}
+              onSelectTemplateBlock={(tplId, path) => {
+                actions.selectTemplateBlock(tplId, path);
+                if (panelLayout.isCompactViewport) setLeftDrawerOpen(false);
+              }}
+              onAddTemplate={actions.addTemplate}
+              onUpdateTemplateMeta={actions.updateTemplateMeta}
+              onDeleteTemplate={actions.deleteTemplate}
+              onAddNodeToLayer={actions.addNodeToLayer}
+              onAddNodeToTemplate={actions.addNodeToTemplate}
+              onAddOverrideForTarget={actions.addOverrideForTarget}
+              onDeleteBlockInLayer={actions.deleteBlockInLayer}
+              onDeleteBlockInTemplate={actions.deleteBlockInTemplate}
+              onChangePageUrl={actions.setPageUrl}
+              onJumpToIdRef={actions.jumpToIdRef}
+            />
+          </div>
+        )}
+
+        {!panelLayout.isCompactViewport && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Изменить ширину левой панели"
+            title="Потяните, чтобы изменить ширину левой панели (двойной клик — сброс)"
+            onPointerDown={panelLayout.startDragLeft}
+            onDoubleClick={panelLayout.resetLeftWidth}
+            className="w-1.5 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-notion-accent/40 active:bg-notion-accent/60"
+          />
+        )}
 
         <main className="flex min-w-0 flex-1 flex-col bg-notion-bg">
-          {state.activeTab !== 'variables' && (
-            <div className="flex items-center justify-between gap-2 border-b border-notion-border bg-notion-bg px-4 py-1.5">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="shrink-0 text-xs text-notion-muted">Слой</span>
-                <span
-                  className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase ${LAYER_META[activeLayerKey].badgeClass}`}
-                >
-                  {activeLayerKey}
-                </span>
-                <span className="text-notion-muted">/</span>
-                <span
-                  title={scopeSummary}
-                  className={`truncate font-mono text-[11px] ${
-                    activeLayerKey === 'override' ? 'text-notion-amber' : 'text-notion-secondary'
-                  }`}
-                >
-                  {scopeSummary}
-                </span>
+          {(state.activeTab !== 'variables' || panelLayout.isCompactViewport) && (
+            <div className="flex items-center justify-between gap-2 border-b border-notion-border bg-notion-bg px-3 py-1.5 xl:px-4">
+              <div className="flex min-w-0 items-center gap-1.5">
+                {panelLayout.isCompactViewport && (
+                  <button
+                    type="button"
+                    aria-label="Открыть слои"
+                    onClick={() => {
+                      setRightDrawerOpen(false);
+                      setLeftDrawerOpen((v) => !v);
+                    }}
+                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[5px] border border-notion-border bg-notion-subtle px-2 text-xs font-medium text-notion-text hover:bg-notion-hover"
+                  >
+                    <PanelLeft className="h-3.5 w-3.5" />
+                    <span>Слои</span>
+                  </button>
+                )}
+                {state.activeTab !== 'variables' && (
+                  <>
+                    <span className="hidden shrink-0 text-xs text-notion-muted sm:inline">Слой</span>
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[0.625rem] font-medium uppercase ${LAYER_META[activeLayerKey].badgeClass}`}
+                    >
+                      {siteMode === 'static'
+                        ? activeLayerKey === 'global'
+                          ? 'ВЕСЬ САЙТ'
+                          : 'СТРАНИЦА'
+                        : activeLayerKey}
+                    </span>
+                    <span className="hidden text-notion-muted sm:inline">/</span>
+                    <span
+                      title={scopeSummary}
+                      className={`truncate font-mono text-[0.6875rem] ${
+                        activeLayerKey === 'override'
+                          ? 'text-notion-amber'
+                          : 'text-notion-secondary'
+                      }`}
+                    >
+                      {scopeSummary}
+                    </span>
+                  </>
+                )}
               </div>
-              <div className="flex shrink-0 rounded-[5px] border border-notion-border bg-notion-subtle p-0.5">
-                <button
-                  type="button"
-                  onClick={() => actions.setEditorMode('inspector')}
-                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] px-2.5 py-0.5 text-xs font-medium transition ${
-                    state.editorMode === 'inspector'
-                      ? 'bg-notion-elevated text-notion-text shadow-xs'
-                      : 'text-notion-secondary hover:text-notion-text'
-                  }`}
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                  Поля
-                </button>
-                <button
-                  type="button"
-                  onClick={() => actions.setEditorMode('dsl')}
-                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] px-2.5 py-0.5 text-xs font-medium transition ${
-                    state.editorMode === 'dsl'
-                      ? 'bg-notion-elevated text-notion-text shadow-xs'
-                      : 'text-notion-secondary hover:text-notion-text'
-                  }`}
-                >
-                  <Code2 className="h-3.5 w-3.5" />
-                  JSON-DSL
-                </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {state.activeTab !== 'variables' && (
+                  <div className="flex shrink-0 rounded-[5px] border border-notion-border bg-notion-subtle p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => actions.setEditorMode('inspector')}
+                      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] px-2.5 py-0.5 text-xs font-medium transition ${
+                        state.editorMode === 'inspector'
+                          ? 'bg-notion-elevated text-notion-text shadow-xs'
+                          : 'text-notion-secondary hover:text-notion-text'
+                      }`}
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      Поля
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => actions.setEditorMode('dsl')}
+                      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-[4px] px-2.5 py-0.5 text-xs font-medium transition ${
+                        state.editorMode === 'dsl'
+                          ? 'bg-notion-elevated text-notion-text shadow-xs'
+                          : 'text-notion-secondary hover:text-notion-text'
+                      }`}
+                    >
+                      <Code2 className="h-3.5 w-3.5" />
+                      JSON-DSL
+                    </button>
+                  </div>
+                )}
+                {panelLayout.isCompactViewport && (
+                  <button
+                    type="button"
+                    aria-label="Открыть предпросмотр и релизы"
+                    onClick={() => {
+                      setLeftDrawerOpen(false);
+                      setRightDrawerOpen((v) => !v);
+                    }}
+                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[5px] border border-notion-border bg-notion-subtle px-2 text-xs font-medium text-notion-text hover:bg-notion-hover"
+                  >
+                    <PanelRight className="h-3.5 w-3.5" />
+                    <span>JSON</span>
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -366,7 +528,9 @@ export function App() {
                 previousPrice={state.previousPrice}
                 variablesText={state.variablesText}
                 variablesParseError={state.variablesParseError}
+                siteMode={siteMode}
                 monacoTheme={monacoTheme}
+                codeFontSize={typography.codeFontSize}
                 onChangeBaseHost={actions.setBaseHost}
                 onChangePaginated={actions.setIsPaginated}
                 onChangePreviousPrice={actions.setPreviousPrice}
@@ -381,8 +545,9 @@ export function App() {
                 vocab={state.vocab}
                 rules={state.rules}
                 allEntities={state.allEntities}
-                availableVariables={state.availableVariables}
+                availableVariables={filteredVariables}
                 arrayVariables={state.arrayVariables}
+                siteMode={siteMode}
                 compiledJsonLd={state.compileOutcome?.compiled_jsonld}
                 onSelectPath={actions.selectBlockPath}
                 onUpdateFieldAtPath={actions.updateFieldAtPath}
@@ -396,57 +561,93 @@ export function App() {
               <JsonDslEditor
                 doc={state.activeDoc}
                 monacoTheme={monacoTheme}
+                codeFontSize={typography.codeFontSize}
                 onReplaceDoc={actions.replaceActiveDoc}
               />
             )}
           </div>
         </main>
 
-        <OutputPanel
-          compileOutcome={state.compileOutcome}
-          compileError={state.compileError}
-          collapsed={outputCollapsed}
-          activeTab={outputTab}
-          monacoTheme={monacoTheme}
-          onChangeTab={setOutputTab}
-          activeLkgVersion={localProjects.activeLkgVersion}
-          releasesPanel={
-            <ReleasesPanel
-              projectId={localProjects.activeProject?.id ?? null}
-              projectHost={state.baseHost}
-              pageUrl={state.pageUrl}
-              blocked={state.compileOutcome?.status === 'blocked'}
-              error={localProjects.lastError}
-              notice={localProjects.lastNotice}
-              snapshots={localProjects.activeProject?.snapshots ?? []}
-              activeLkgSnapshotId={localProjects.activeProject?.activeLkgSnapshotId ?? null}
-              diff={diff}
-              wpCredentials={wpSession.credentials}
-              wpRemainingSeconds={wpSession.remainingSeconds}
-              wpPushing={wpPushing}
-              wpFeedback={wpFeedback}
-              onPublishLocal={handlePublishLocal}
-              onSaveProjectFile={handleSaveProjectFile}
-              onCopyScript={handleCopyScript}
-              onDownloadHtml={handleDownloadHtml}
-              onLoadDiff={handleLoadDiff}
-              onRollback={(snapshotId) => {
-                localProjects.rollbackLocalSnapshot(snapshotId);
+        {!panelLayout.isCompactViewport && !outputCollapsed && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Изменить ширину правой панели"
+            title="Потяните, чтобы изменить ширину правой панели (двойной клик — сброс)"
+            onPointerDown={panelLayout.startDragRight}
+            onDoubleClick={panelLayout.resetRightWidth}
+            className="w-1.5 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-notion-accent/40 active:bg-notion-accent/60"
+          />
+        )}
+
+        {(!panelLayout.isCompactViewport || rightDrawerOpen) && (
+          <div
+            className={
+              panelLayout.isCompactViewport
+                ? 'absolute inset-y-0 right-0 z-40 shadow-2xl'
+                : 'flex shrink-0'
+            }
+          >
+            <OutputPanel
+              compileOutcome={state.compileOutcome}
+              compileError={state.compileError}
+              collapsed={panelLayout.isCompactViewport ? false : outputCollapsed}
+              activeTab={outputTab}
+              monacoTheme={monacoTheme}
+              codeFontSize={typography.codeFontSize}
+              width={panelLayout.rightWidth}
+              gateHeight={panelLayout.gateHeight}
+              onStartDragGate={panelLayout.startDragGate}
+              onResetGateHeight={panelLayout.resetGateHeight}
+              onChangeTab={setOutputTab}
+              activeLkgVersion={localProjects.activeLkgVersion}
+              releasesPanel={
+                <ReleasesPanel
+                  projectId={localProjects.activeProject?.id ?? null}
+                  projectHost={state.baseHost}
+                  pageUrl={state.pageUrl}
+                  siteMode={siteMode}
+                  blocked={state.compileOutcome?.status === 'blocked'}
+                  error={localProjects.lastError}
+                  notice={localProjects.lastNotice}
+                  snapshots={localProjects.activeProject?.snapshots ?? []}
+                  activeLkgSnapshotId={localProjects.activeProject?.activeLkgSnapshotId ?? null}
+                  diff={diff}
+                  codeFontSize={typography.codeFontSize}
+                  wpCredentials={wpSession.credentials}
+                  wpRemainingSeconds={wpSession.remainingSeconds}
+                  wpPushing={wpPushing}
+                  wpFeedback={wpFeedback}
+                  onPublishLocal={handlePublishLocal}
+                  onSaveProjectFile={handleSaveProjectFile}
+                  onCopyScript={handleCopyScript}
+                  onDownloadHtml={handleDownloadHtml}
+                  onLoadDiff={handleLoadDiff}
+                  onRollback={(snapshotId) => {
+                    const res = localProjects.rollbackLocalSnapshot(snapshotId);
+                    if (res?.restoredProject) {
+                      hydrateFromProject(res.restoredProject);
+                    }
+                  }}
+                  onSaveWpSession={wpSession.setSessionCredentials}
+                  onClearWpSession={() => {
+                    wpSession.clearSession();
+                    setWpFeedback(null);
+                  }}
+                  onPushToWordPress={(creds) => {
+                    void handlePushToWordPress(creds);
+                  }}
+                />
+              }
+              onToggleCollapse={() => {
+                if (panelLayout.isCompactViewport) setRightDrawerOpen(false);
+                else setOutputCollapsed((v) => !v);
               }}
-              onSaveWpSession={wpSession.setSessionCredentials}
-              onClearWpSession={() => {
-                wpSession.clearSession();
-                setWpFeedback(null);
-              }}
-              onPushToWordPress={(creds) => {
-                void handlePushToWordPress(creds);
-              }}
+              onSelectDiagnostic={actions.jumpToDiagnostic}
+              onQuickAddField={actions.quickAddFieldFromDiagnostic}
             />
-          }
-          onToggleCollapse={() => setOutputCollapsed((v) => !v)}
-          onSelectDiagnostic={actions.jumpToDiagnostic}
-          onQuickAddField={actions.quickAddFieldFromDiagnostic}
-        />
+          </div>
+        )}
       </div>
 
       <ImportJsonLdDialog
@@ -458,6 +659,7 @@ export function App() {
       <LayerGuideModal
         open={guideOpen}
         activeTab={state.activeTab}
+        siteMode={siteMode}
         onClose={() => setGuideOpen(false)}
         onSelectTab={actions.switchTab}
       />

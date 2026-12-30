@@ -5,6 +5,7 @@ interface TemplateTokenInputProps {
   value: string;
   onChange: (next: string) => void;
   placeholder?: string;
+  invalid?: boolean;
 }
 
 type Segment =
@@ -40,6 +41,7 @@ export function TemplateTokenInput({
   value,
   onChange,
   placeholder = 'Значение или {{переменная}}',
+  invalid = false,
 }: TemplateTokenInputProps) {
   const [editing, setEditing] = useState(false);
   const segments = useMemo(() => parseSegments(value), [value]);
@@ -69,7 +71,9 @@ export function TemplateTokenInput({
             setEditing(false);
           }
         }}
-        className="w-full rounded-[4px] border border-notion-accent bg-notion-bg px-2 py-0.5 font-mono text-[12.5px] text-notion-text placeholder:text-notion-muted focus:outline-none"
+        className={`w-full rounded-[4px] border bg-notion-bg px-2 py-0.5 font-mono text-[0.78125rem] text-notion-text placeholder:text-notion-muted focus:outline-none ${
+          invalid ? 'border-notion-red' : 'border-notion-accent'
+        }`}
       />
     );
   }
@@ -86,17 +90,23 @@ export function TemplateTokenInput({
           setEditing(true);
         }
       }}
-      className="flex min-h-[26px] w-full min-w-0 cursor-text flex-wrap items-center gap-x-1 gap-y-0.5 overflow-hidden rounded-[4px] border border-transparent bg-transparent px-1.5 py-0.5 transition hover:border-notion-border hover:bg-notion-hover focus:border-notion-accent focus:bg-notion-bg focus:outline-none"
+      className={`flex min-h-[26px] w-full min-w-0 cursor-text flex-wrap items-center gap-x-1 gap-y-0.5 overflow-hidden rounded-[4px] border border-transparent bg-transparent px-1.5 py-0.5 transition hover:border-notion-border hover:bg-notion-hover focus:bg-notion-bg focus:outline-none ${
+        invalid ? 'focus:border-notion-red' : 'focus:border-notion-accent'
+      }`}
     >
       {segments.length === 0 ? (
-        <span className="text-[12.5px] text-notion-muted">{placeholder}</span>
+        <span
+          className={`text-[0.78125rem] ${invalid ? 'text-notion-red/80' : 'text-notion-muted'}`}
+        >
+          {placeholder}
+        </span>
       ) : (
         segments.map((seg, idx) => {
           if (seg.kind === 'text') {
             return (
               <span
                 key={`t-${idx}`}
-                className="min-w-0 whitespace-pre-wrap break-all text-[12.5px] leading-snug text-notion-text"
+                className="min-w-0 whitespace-pre-wrap break-all text-[0.78125rem] leading-snug text-notion-text"
               >
                 {seg.value}
               </span>
@@ -114,7 +124,7 @@ export function TemplateTokenInput({
             <span
               key={`v-${idx}`}
               title={seg.raw}
-              className={`inline-flex max-w-full items-center gap-1 rounded-[4px] px-1.5 py-px font-mono text-[11px] leading-tight ${chipTheme}`}
+              className={`inline-flex max-w-full items-center gap-1 rounded-[4px] px-1.5 py-px font-mono text-[0.6875rem] leading-tight ${chipTheme}`}
             >
               <span className="truncate font-medium">{primary}</span>
               {fallbacks.length > 0 && (

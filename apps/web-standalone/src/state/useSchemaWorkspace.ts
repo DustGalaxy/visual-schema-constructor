@@ -15,6 +15,7 @@ import {
   type BlockTreeNode,
 } from '../domain/blockTree';
 import { BLUEPRINT_PRESETS } from '../domain/presets';
+import type { SiteMode } from '../domain/localProject';
 import {
   extractArrayVariables,
   extractVariableKeys,
@@ -97,7 +98,7 @@ function resolveInitialTemplates(preset: BlueprintPreset): TemplateEntry[] {
   ];
 }
 
-export function useSchemaWorkspace() {
+export function useSchemaWorkspace(siteMode: SiteMode = 'cms') {
   const initial = BLUEPRINT_PRESETS[0];
   const initialTemplates = resolveInitialTemplates(initial);
 
@@ -207,7 +208,7 @@ export function useSchemaWorkspace() {
           break;
       }
     },
-    [activeLayerKey],
+    [activeLayerKey, setTemplateDoc],
   );
 
   const { compileOutcome, compileError } = useMemo(() => {
@@ -264,18 +265,48 @@ export function useSchemaWorkspace() {
     [templateDoc, compileOutcome, globalDoc],
   );
 
-  const templateTrees = useMemo(
-    () =>
-      templates.map((tpl) => ({
+  const templateTrees = useMemo(() => {
+    const prevNum = previousPrice.trim() ? Number(previousPrice) : null;
+    const prevPrice = prevNum !== null && !Number.isNaN(prevNum) ? prevNum : null;
+    const normalizedHost = baseHost.trim() || null;
+
+    return templates.map((tpl) => {
+      let diags = compileOutcome?.diagnostics ?? [];
+      if (tpl.id !== activeTemplate.id) {
+        diags = [];
+        if (ready) {
+          try {
+            const tplOutcome = compileAndValidate({
+              global: globalDoc,
+              template: tpl.doc,
+              override_doc: { ir_version: globalDoc.ir_version, nodes: [] },
+              variables: parsedVariables,
+              base_host: normalizedHost,
+              is_paginated: isPaginated,
+              previous_price: prevPrice,
+            });
+            diags = tplOutcome.diagnostics ?? [];
+          } catch {
+            diags = [];
+          }
+        }
+      }
+      return {
         template: tpl,
-        tree: buildLayerBlockTree(
-          tpl.doc,
-          tpl.id === activeTemplate.id ? (compileOutcome?.diagnostics ?? []) : [],
-          [globalDoc],
-        ),
-      })),
-    [templates, activeTemplate.id, compileOutcome, globalDoc],
-  );
+        tree: buildLayerBlockTree(tpl.doc, diags, [globalDoc]),
+      };
+    });
+  }, [
+    templates,
+    activeTemplate.id,
+    compileOutcome,
+    globalDoc,
+    ready,
+    parsedVariables,
+    baseHost,
+    isPaginated,
+    previousPrice,
+  ]);
 
   const overrideTree = useMemo(
     () =>
@@ -347,6 +378,7 @@ export function useSchemaWorkspace() {
       baseHost: string;
       globalDoc: GraphDocument;
       templates: TemplateEntry[];
+      activeTemplateId?: string;
       overrideDoc?: GraphDocument;
       variables?: Record<string, unknown> | null;
     }) => {
@@ -361,10 +393,14 @@ export function useSchemaWorkspace() {
                 doc: { ir_version: 1, nodes: [] },
               },
             ];
+      const nextActiveTpl =
+        (payload.activeTemplateId &&
+          nextTemplates.find((t) => t.id === payload.activeTemplateId)) ||
+        nextTemplates[0];
       setBaseHost(payload.baseHost);
       setGlobalDoc(payload.globalDoc);
       setTemplates(nextTemplates);
-      setActiveTemplateId(nextTemplates[0].id);
+      setActiveTemplateId(nextActiveTpl.id);
       setOverrideDoc(payload.overrideDoc ?? { ir_version: 1, nodes: [] });
       if (payload.variables) {
         setVariablesText(JSON.stringify(payload.variables, null, 2));
@@ -372,7 +408,7 @@ export function useSchemaWorkspace() {
       setIsPaginated(false);
       setPreviousPrice('');
       setActiveTab('template');
-      setSelectedBlockPath(firstNodePath(nextTemplates[0].doc));
+      setSelectedBlockPath(firstNodePath(nextActiveTpl.doc));
     },
     [],
   );
@@ -414,7 +450,12 @@ export function useSchemaWorkspace() {
         '@id': `${atIdPrefix}#${schemaType.toLowerCase()}`,
         '@type': schemaType,
         fields: {
-          name: layer === 'global' ? '{{global.brand_name}}' : '{{wp.post_title}}',
+          name:
+            layer === 'global'
+              ? '{{global.brand_name}}'
+              : siteMode === 'static'
+                ? ''
+                : '{{wp.post_title}}',
         },
       };
       setterForLayer(layer)((prev) => ({
@@ -424,7 +465,7 @@ export function useSchemaWorkspace() {
       setActiveTab(layer);
       setSelectedBlockPath({ nodeId: id, segments: [] });
     },
-    [setterForLayer],
+    [setterForLayer, siteMode],
   );
 
   const addOverrideForTarget = useCallback(
@@ -449,13 +490,20 @@ export function useSchemaWorkspace() {
     [setterForLayer],
   );
 
-  const setPageUrl = useCallback(
-    (nextUrl: string) => {
-      const nextVars = { ...parsedVariables, 'page.url': nextUrl };
-      setVariablesText(JSON.stringify(nextVars, null, 2));
-    },
-    [parsedVariables],
-  );
+  const setPageUrl = useCallback((nextUrl: string) => {
+    setVariablesText((prevText) => {
+      try {
+        const parsed: unknown = JSON.parse(prevText || '{}');
+        const base =
+          parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+            ? (parsed as Record<string, unknown>)
+            : {};
+        return JSON.stringify({ ...base, 'page.url': nextUrl }, null, 2);
+      } catch {
+        return prevText;
+      }
+    });
+  }, []);
 
   const selectTemplate = useCallback(
     (templateId: string) => {
@@ -490,7 +538,7 @@ export function useSchemaWorkspace() {
               '@id': `{{page.url}}#${initialSchemaType.toLowerCase()}`,
               '@type': initialSchemaType,
               fields: {
-                name: '{{wp.post_title}}',
+                name: siteMode === 'static' ? '' : '{{wp.post_title}}',
               },
             },
           ],
@@ -501,7 +549,7 @@ export function useSchemaWorkspace() {
       setActiveTab('template');
       setSelectedBlockPath({ nodeId, segments: [] });
     },
-    [],
+    [siteMode],
   );
 
   const updateTemplateMeta = useCallback(
@@ -533,7 +581,7 @@ export function useSchemaWorkspace() {
       '@id': `{{page.url}}#${schemaType.toLowerCase()}`,
       '@type': schemaType,
       fields: {
-        name: '{{wp.post_title}}',
+        name: siteMode === 'static' ? '' : '{{wp.post_title}}',
       },
     };
     setTemplates((prev) =>
@@ -544,7 +592,7 @@ export function useSchemaWorkspace() {
     setActiveTemplateId(templateId);
     setActiveTab('template');
     setSelectedBlockPath({ nodeId: id, segments: [] });
-  }, []);
+  }, [siteMode]);
 
   const deleteBlockInTemplate = useCallback((templateId: string, path: BlockPath) => {
     setTemplates((prev) =>
@@ -637,22 +685,37 @@ export function useSchemaWorkspace() {
 
   const findDiagnosticLocation = useCallback(
     (diag: Diagnostic): { layer: LayerKey; node: NodeIr } | null => {
-      if (!diag.node_id) return null;
-      const frag = diag.node_id.includes('#') ? `#${diag.node_id.split('#').pop()}` : '';
       const order: Array<[LayerKey, GraphDocument]> = [
         ['template', templateDoc],
         ['global', globalDoc],
         ['override', overrideDoc],
       ];
-      for (const [layer, doc] of order) {
-        for (const node of doc.nodes) {
-          const atId = node['@id'] ?? '';
-          if (
-            node.id === diag.node_id ||
-            (atId !== '' && atId === diag.node_id) ||
-            (frag !== '' && atId.endsWith(frag))
-          ) {
-            return { layer, node };
+      if (diag.node_id) {
+        const frag = diag.node_id.includes('#') ? `#${diag.node_id.split('#').pop()}` : '';
+        for (const [layer, doc] of order) {
+          for (const node of doc.nodes) {
+            const atId = node['@id'] ?? '';
+            if (
+              node.id === diag.node_id ||
+              (atId !== '' && atId === diag.node_id) ||
+              (frag !== '' && atId.endsWith(frag))
+            ) {
+              return { layer, node };
+            }
+          }
+        }
+        return null;
+      }
+      const typeMatch = diag.message.match(/for type '([^']+)'/);
+      if (typeMatch) {
+        const targetType = typeMatch[1];
+        for (const [layer, doc] of order) {
+          for (const node of doc.nodes) {
+            if (node['@id']) continue;
+            const nodeType = Array.isArray(node['@type']) ? node['@type'][0] : node['@type'];
+            if (nodeType === targetType) {
+              return { layer, node };
+            }
           }
         }
       }

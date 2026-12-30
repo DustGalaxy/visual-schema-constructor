@@ -130,16 +130,24 @@ function countNodeDiagnostics(
 ): { errorCount: number; warningCount: number } {
   const nodeAtId = node['@id'] ?? '';
   const fragment = nodeAtId.includes('#') ? `#${nodeAtId.split('#').pop()}` : '';
+  const nodeType = extractSchemaType(node['@type']);
 
   let errorCount = 0;
   let warningCount = 0;
 
   for (const d of diagnostics) {
-    if (!d.node_id) continue;
-    const matches =
-      d.node_id === node.id ||
-      (nodeAtId !== '' && d.node_id === nodeAtId) ||
-      (fragment !== '' && d.node_id.endsWith(fragment));
+    let matches = false;
+    if (d.node_id) {
+      matches =
+        d.node_id === node.id ||
+        (nodeAtId !== '' && d.node_id === nodeAtId) ||
+        (fragment !== '' && d.node_id.endsWith(fragment));
+    } else if (nodeAtId === '' && nodeType) {
+      const typeMatch = d.message.match(/for type '([^']+)'/);
+      if (typeMatch && typeMatch[1] === nodeType) {
+        matches = true;
+      }
+    }
 
     if (matches) {
       if (d.severity === 'error') errorCount += 1;
@@ -361,7 +369,17 @@ function resolveObjectAtSegments(
     const seg = segments[i];
     if (seg.kind === 'field') {
       if (!isPlainRecord(curr)) return null;
-      curr = curr[seg.key];
+      if (
+        isRepeatSpecObject(curr) &&
+        !(seg.key in curr) &&
+        isPlainRecord((curr.$repeat as Record<string, unknown>).template)
+      ) {
+        curr = ((curr.$repeat as Record<string, unknown>).template as Record<string, unknown>)[
+          seg.key
+        ];
+      } else {
+        curr = curr[seg.key];
+      }
     } else if (seg.kind === 'repeat_template') {
       if (!isPlainRecord(curr) || !isPlainRecord(curr.$repeat)) return null;
       curr = curr.$repeat.template;

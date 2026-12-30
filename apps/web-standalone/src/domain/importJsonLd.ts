@@ -23,10 +23,11 @@ function toNodeIr(obj: Record<string, unknown>, index: number): NodeIr {
       : 'node';
 
   const sanitizedLabel = typeLabel.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  const generatedAtId = `{{page.url}}#${sanitizedLabel}${index > 0 ? `_${index + 1}` : ''}`;
 
   return {
     id: `imported_${sanitizedLabel}_${index + 1}`,
-    ...(typeof obj['@id'] === 'string' ? { '@id': obj['@id'] } : {}),
+    '@id': typeof obj['@id'] === 'string' && obj['@id'].trim() ? obj['@id'] : generatedAtId,
     ...(typeof rawType === 'string' || Array.isArray(rawType)
       ? { '@type': rawType as string | string[] }
       : {}),

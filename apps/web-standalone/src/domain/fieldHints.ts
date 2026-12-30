@@ -284,7 +284,7 @@ const GENERIC_HINTS: Record<string, FieldHint> = {
   },
   provider: {
     description: 'Компания или специалист, оказывающий услугу.',
-    format: 'Ссылка @id на Organization / LocalBusiness / Person',
+    format: 'Ссылка @id или вложенный блок Organization / LocalBusiness / Person',
     example: '{{site.url}}/#localbusiness',
   },
   serviceType: {

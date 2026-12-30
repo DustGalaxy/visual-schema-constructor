@@ -116,8 +116,8 @@ export function listAllLinkableEntities(
 
       const nameField = node.fields.name ?? node.fields.headline;
       const hint =
-        typeof nameField === 'string' && !nameField.includes('{{')
-          ? ` · ${nameField}`
+        typeof nameField === 'string' && nameField.trim() !== '' && !nameField.includes('{{')
+          ? ` · ${nameField.trim()}`
           : '';
 
       const layerLabel =
@@ -128,7 +128,7 @@ export function listAllLinkableEntities(
         nodeId: node.id,
         schemaType,
         atId: node['@id'],
-        displayName: `[${layerLabel}] ${schemaType}${hint} (${node['@id']})`,
+        displayName: `${schemaType}${hint} · ${layerLabel} (${node['@id']})`,
       });
     }
   }
@@ -138,14 +138,19 @@ export function listAllLinkableEntities(
 
 export function extractVariableKeys(variables: Record<string, unknown>): string[] {
   const keys = new Set<string>();
-  for (const [k, v] of Object.entries(variables)) {
-    keys.add(k);
-    if (typeof v === 'object' && v !== null && !Array.isArray(v)) {
-      for (const subKey of Object.keys(v as Record<string, unknown>)) {
-        keys.add(`${k}.${subKey}`);
+  const walk = (obj: Record<string, unknown>, prefix: string) => {
+    for (const [k, v] of Object.entries(obj)) {
+      const fullKey = prefix ? `${prefix}.${k}` : k;
+      if (typeof v === 'object' && v !== null && !Array.isArray(v)) {
+        if (Object.keys(v as Record<string, unknown>).length > 0) {
+          walk(v as Record<string, unknown>, fullKey);
+        }
+      } else {
+        keys.add(fullKey);
       }
     }
-  }
+  };
+  walk(variables, '');
   if (keys.size === 0) {
     for (const v of COMMON_VARIABLES) keys.add(v);
   }
@@ -349,5 +354,106 @@ export function lookupCompiledFieldValue(
   if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
     return String(val);
   }
+  return null;
+}
+
+const URL_FIELD_KEYS = new Set([
+  'url',
+  'logo',
+  'image',
+  'embedUrl',
+  'contentUrl',
+  'thumbnailUrl',
+  'sameAs',
+  'availability',
+  'itemCondition',
+]);
+const NUMBER_FIELD_KEYS = new Set([
+  'price',
+  'ratingValue',
+  'reviewCount',
+  'ratingCount',
+  'bestRating',
+  'worstRating',
+  'position',
+]);
+const DATE_FIELD_KEYS = new Set([
+  'datePublished',
+  'dateModified',
+  'validFrom',
+  'priceValidUntil',
+]);
+
+/**
+ * Lightweight inline format validation for resolved scalar field values.
+ * Returns a concise Russian error message or null when valid / empty.
+ */
+export function validateFieldValue(
+  fieldKey: string,
+  value: string | null | undefined,
+  ranges?: string[],
+): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  const isUrl =
+    URL_FIELD_KEYS.has(fieldKey) ||
+    (ranges && ranges.length > 0 && ranges.every((r) => r === 'URL'));
+  if (isUrl) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return 'Ожидается корректный URL (https://...)';
+      }
+      if (!parsed.hostname) {
+        return 'Ожидается корректный URL (https://...)';
+      }
+    } catch {
+      return 'Ожидается корректный URL (https://...)';
+    }
+    return null;
+  }
+
+  if (fieldKey === 'email') {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)
+      ? null
+      : 'Ожидается корректный email (name@domain.com)';
+  }
+
+  if (fieldKey === 'telephone' || fieldKey === 'faxNumber') {
+    const digits = trimmed.replace(/\D/g, '');
+    return /^[+\d\s()./-]+$/.test(trimmed) && digits.length >= 5
+      ? null
+      : 'Ожидается номер телефона (например, +380...)';
+  }
+
+  if (fieldKey === 'priceCurrency') {
+    return /^[A-Z]{3}$/.test(trimmed)
+      ? null
+      : 'Ожидается код валюты ISO 4217 (USD, EUR, UAH)';
+  }
+
+  const isNumeric =
+    NUMBER_FIELD_KEYS.has(fieldKey) ||
+    (ranges &&
+      ranges.length > 0 &&
+      ranges.every((r) => r === 'Number' || r === 'Integer' || r === 'Float'));
+  if (isNumeric) {
+    const normalized = trimmed.replace(',', '.');
+    return Number.isFinite(Number(normalized)) && /^-?\d+(?:\.\d+)?$/.test(normalized)
+      ? null
+      : 'Ожидается числовое значение';
+  }
+
+  const isDate =
+    DATE_FIELD_KEYS.has(fieldKey) ||
+    (ranges && ranges.length > 0 && ranges.every((r) => r === 'Date' || r === 'DateTime'));
+  if (isDate) {
+    return /^\d{4}-\d{2}-\d{2}(?:[T\s].*)?$/.test(trimmed)
+      ? null
+      : 'Ожидается дата в формате YYYY-MM-DD';
+  }
+
   return null;
 }

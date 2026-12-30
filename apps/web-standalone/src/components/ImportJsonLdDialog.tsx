@@ -122,7 +122,7 @@ export function ImportJsonLdDialog({ open, onClose, onImport }: ImportJsonLdDial
           onClick={handleImport}
           className="rounded-md bg-notion-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-notion-accent-hover"
         >
-          Импортировать узлы
+          Импортировать блоки
         </button>
       </div>
     </dialog>

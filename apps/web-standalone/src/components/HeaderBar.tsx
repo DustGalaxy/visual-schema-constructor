@@ -1,32 +1,42 @@
 import {
   Check,
+  ChevronDown,
   Copy,
   Download,
   FileCode2,
   FolderOpen,
   FolderPlus,
-  HardDrive,
   HelpCircle,
+  Loader2,
+  Minus,
   Moon,
+  Plus,
   Rocket,
+  RotateCcw,
   Save,
-  ShieldCheck,
   Sun,
   Upload,
 } from 'lucide-react';
-import { useRef } from 'react';
-import type { LocalProjectRecord } from '../domain/localProject';
+import { useEffect, useRef, useState } from 'react';
+import type { LocalProjectRecord, SiteMode } from '../domain/localProject';
 import type { CompileOutcome } from '../domain/types';
+import { NotionSelect } from './NotionSelect';
 
 interface HeaderBarProps {
   ready: boolean;
-  activeLkgVersion: number | null;
   projects: LocalProjectRecord[];
   activeProjectId: string | null;
   baseHost: string;
   compileOutcome: CompileOutcome | null;
   copied: boolean;
   colorScheme: 'light' | 'dark';
+  siteMode: SiteMode;
+  uiFontSize: number;
+  codeFontSize: number;
+  onChangeSiteMode: (mode: SiteMode) => void;
+  onChangeUiFontSize: (next: number) => void;
+  onChangeCodeFontSize: (next: number) => void;
+  onResetTypography: () => void;
   onToggleTheme: () => void;
   onSelectProject: (projectId: string) => void;
   onOpenNewProject: () => void;
@@ -41,13 +51,19 @@ interface HeaderBarProps {
 
 export function HeaderBar({
   ready,
-  activeLkgVersion,
   projects,
   activeProjectId,
   baseHost,
   compileOutcome,
   copied,
   colorScheme,
+  siteMode,
+  uiFontSize,
+  codeFontSize,
+  onChangeSiteMode,
+  onChangeUiFontSize,
+  onChangeCodeFontSize,
+  onResetTypography,
   onToggleTheme,
   onSelectProject,
   onOpenNewProject,
@@ -60,9 +76,40 @@ export function HeaderBar({
   onDownloadHtml,
 }: HeaderBarProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const fileMenuRef = useRef<HTMLDivElement>(null);
+  const fontMenuRef = useRef<HTMLDivElement>(null);
+
+  const [fileMenuOpen, setFileMenuOpen] = useState(false);
+  const [fontMenuOpen, setFontMenuOpen] = useState(false);
+
   const canExport = compileOutcome?.status === 'emitted';
   const isBlocked = compileOutcome?.status === 'blocked';
   const isDark = colorScheme === 'dark';
+
+  useEffect(() => {
+    if (!fileMenuOpen && !fontMenuOpen) return;
+    const onDocClick = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (fileMenuOpen && fileMenuRef.current && !fileMenuRef.current.contains(target)) {
+        setFileMenuOpen(false);
+      }
+      if (fontMenuOpen && fontMenuRef.current && !fontMenuRef.current.contains(target)) {
+        setFontMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setFileMenuOpen(false);
+        setFontMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [fileMenuOpen, fontMenuOpen]);
 
   return (
     <header className="flex min-h-[46px] flex-wrap items-center justify-between gap-2 border-b border-notion-border bg-notion-bg px-3.5 py-1.5">
@@ -78,114 +125,301 @@ export function HeaderBar({
         }}
       />
 
-      <div className="flex min-w-0 items-center gap-2.5">
+      {/* Brand + Project Switcher */}
+      <div className="flex min-w-0 items-center gap-2">
         <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-notion-border bg-notion-subtle text-notion-text">
           <FileCode2 className="h-3.5 w-3.5" />
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-          <h1 className="truncate text-[13.5px] font-semibold tracking-tight text-notion-text">
-            Agency Schema Ops
-          </h1>
-          <span
-            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium ${
-              ready
-                ? 'bg-notion-green-bg text-notion-green'
-                : 'bg-notion-amber-bg text-notion-amber'
-            }`}
-          >
-            <ShieldCheck className="h-3 w-3" />
-            {ready ? 'WASM' : 'Loading...'}
+        <h1 className="hidden truncate text-[0.84375rem] font-semibold tracking-tight text-notion-text sm:block">
+          Schema Ops
+        </h1>
+
+        {!ready && (
+          <span className="inline-flex items-center gap-1 rounded bg-notion-amber-bg px-1.5 py-0.5 text-[0.65625rem] font-medium text-notion-amber">
+            <Loader2 className="h-3 w-3 animate-spin" />
+            Загрузка...
           </span>
-          <span
-            title="100% локально в браузере, без внешнего API-сервера"
-            className="inline-flex items-center gap-1 rounded bg-notion-blue-bg px-1.5 py-0.5 text-[10.5px] font-medium text-notion-blue"
-          >
-            <HardDrive className="h-3 w-3" />
-            Local
-          </span>
-          {activeLkgVersion !== null && (
-            <span className="rounded bg-notion-purple-bg px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-notion-purple">
-              LKG v{activeLkgVersion}
-            </span>
-          )}
-        </div>
+        )}
+
+        <span className="hidden h-4 w-px bg-notion-border sm:inline-block" />
+
+        <NotionSelect
+          ariaLabel="Активный проект"
+          size="md"
+          value={activeProjectId ?? '__draft__'}
+          menuMinWidth={240}
+          className="max-w-[230px]"
+          options={
+            projects.length === 0
+              ? [{ value: '__draft__', label: `Черновик (${baseHost || 'local'})` }]
+              : projects.map((p) => ({
+                  value: p.id,
+                  label: `${p.name} (${p.allowed_host})`,
+                }))
+          }
+          onChange={(nextVal) => {
+            if (nextVal !== '__draft__') {
+              onSelectProject(nextVal);
+            }
+          }}
+        />
       </div>
 
+      {/* Right Actions */}
       <div className="flex flex-wrap items-center gap-1">
-        <div className="mr-1 flex items-center gap-1">
-          <select
-            aria-label="Активный проект"
-            value={activeProjectId ?? '__draft__'}
-            onChange={(e) => {
-              if (e.target.value !== '__draft__') {
-                onSelectProject(e.target.value);
-              }
+        {/* File Dropdown */}
+        <div ref={fileMenuRef} className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setFontMenuOpen(false);
+              setFileMenuOpen((v) => !v);
             }}
-            className="max-w-[190px] rounded-[5px] border border-notion-border bg-notion-subtle px-2 py-1 text-xs font-medium text-notion-text transition hover:bg-notion-hover focus:border-notion-accent focus:outline-none"
+            className={`inline-flex h-7 items-center gap-1 rounded-[5px] px-2 text-xs font-medium transition ${
+              fileMenuOpen
+                ? 'bg-notion-active text-notion-text'
+                : 'text-notion-secondary hover:bg-notion-hover hover:text-notion-text'
+            }`}
           >
-            {projects.length === 0 && (
-              <option value="__draft__">Черновик ({baseHost || 'local'})</option>
-            )}
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.allowed_host})
-              </option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            onClick={onOpenNewProject}
-            title="Создать новый локальный проект (из Blueprint)"
-            className="inline-flex items-center gap-1 rounded-[5px] px-2 py-1 text-xs font-medium text-notion-secondary transition hover:bg-notion-hover hover:text-notion-text"
-          >
-            <FolderPlus className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Проект</span>
+            Файл
+            <ChevronDown className="h-3 w-3" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            title="Открыть файл проекта (.schemaops.json)"
-            className="inline-flex items-center gap-1 rounded-[5px] px-2 py-1 text-xs font-medium text-notion-secondary transition hover:bg-notion-hover hover:text-notion-text"
-          >
-            <FolderOpen className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">Открыть</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onSaveProjectFile}
-            title="Сохранить проект в файл (.schemaops.json)"
-            className="inline-flex items-center gap-1 rounded-[5px] px-2 py-1 text-xs font-medium text-notion-secondary transition hover:bg-notion-hover hover:text-notion-text"
-          >
-            <Save className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">Файл</span>
-          </button>
+          {fileMenuOpen && (
+            <div className="absolute right-0 top-full z-40 mt-1 w-56 rounded-lg border border-notion-border-strong bg-notion-elevated p-1 shadow-xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setFileMenuOpen(false);
+                  onOpenNewProject();
+                }}
+                className="flex w-full items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-left text-xs text-notion-text hover:bg-notion-hover"
+              >
+                <FolderPlus className="h-3.5 w-3.5 text-notion-secondary" />
+                Новый проект
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFileMenuOpen(false);
+                  fileInputRef.current?.click();
+                }}
+                className="flex w-full items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-left text-xs text-notion-text hover:bg-notion-hover"
+              >
+                <FolderOpen className="h-3.5 w-3.5 text-notion-secondary" />
+                Открыть .schemaops.json
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFileMenuOpen(false);
+                  onSaveProjectFile();
+                }}
+                className="flex w-full items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-left text-xs text-notion-text hover:bg-notion-hover"
+              >
+                <Save className="h-3.5 w-3.5 text-notion-secondary" />
+                Сохранить .schemaops.json
+              </button>
+              <div className="my-1 border-t border-notion-border" />
+              <button
+                type="button"
+                onClick={() => {
+                  setFileMenuOpen(false);
+                  onOpenImport();
+                }}
+                className="flex w-full items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-left text-xs text-notion-text hover:bg-notion-hover"
+              >
+                <Upload className="h-3.5 w-3.5 text-notion-secondary" />
+                Импорт JSON-LD
+              </button>
+              <button
+                type="button"
+                disabled={!canExport}
+                onClick={() => {
+                  setFileMenuOpen(false);
+                  onDownloadHtml();
+                }}
+                className="flex w-full items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-left text-xs text-notion-text hover:bg-notion-hover disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5 text-notion-secondary" />
+                Скачать .html
+              </button>
+              <div className="my-1 border-t border-notion-border" />
+              <div className="px-2 pt-1 pb-1.5">
+                <div className="mb-1 text-[0.625rem] font-semibold uppercase tracking-wider text-notion-muted">
+                  Режим сайта
+                </div>
+                <div className="grid grid-cols-2 gap-1 rounded-[5px] border border-notion-border bg-notion-subtle p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeSiteMode('static');
+                      setFileMenuOpen(false);
+                    }}
+                    className={`rounded-[4px] px-1.5 py-1 text-[0.65625rem] font-medium transition ${
+                      siteMode === 'static'
+                        ? 'bg-notion-elevated text-notion-text shadow-xs'
+                        : 'text-notion-secondary hover:text-notion-text'
+                    }`}
+                  >
+                    Обычный
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onChangeSiteMode('cms');
+                      setFileMenuOpen(false);
+                    }}
+                    className={`rounded-[4px] px-1.5 py-1 text-[0.65625rem] font-medium transition ${
+                      siteMode === 'cms'
+                        ? 'bg-notion-elevated text-notion-text shadow-xs'
+                        : 'text-notion-secondary hover:text-notion-text'
+                    }`}
+                  >
+                    CMS / WP
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
-        <span className="mx-0.5 hidden h-4 w-px bg-notion-border md:inline-block" />
-
-        <button
-          type="button"
-          onClick={onOpenImport}
-          title="Импортировать JSON-LD в активный слой"
-          className="inline-flex items-center gap-1 rounded-[5px] px-2 py-1 text-xs font-medium text-notion-secondary transition hover:bg-notion-hover hover:text-notion-text"
-        >
-          <Upload className="h-3.5 w-3.5" />
-          <span className="hidden lg:inline">Import</span>
-        </button>
-
+        {/* Help Button (always kept) */}
         <button
           type="button"
           onClick={onOpenGuide}
           title="Схема слоёв и быстрый тур"
-          className="inline-flex items-center gap-1 rounded-[5px] px-2 py-1 text-xs font-medium text-notion-secondary transition hover:bg-notion-hover hover:text-notion-text"
+          className="inline-flex h-7 items-center gap-1 rounded-[5px] px-2 text-xs font-medium text-notion-secondary transition hover:bg-notion-hover hover:text-notion-text"
         >
           <HelpCircle className="h-3.5 w-3.5" />
-          <span className="hidden lg:inline">Справка</span>
+          <span className="hidden md:inline">Справка</span>
         </button>
 
+        {/* Typography Settings Popover (Aa) */}
+        <div ref={fontMenuRef} className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setFileMenuOpen(false);
+              setFontMenuOpen((v) => !v);
+            }}
+            title="Размер текста интерфейса и разметки"
+            aria-label="Размер текста интерфейса и разметки"
+            className={`inline-flex h-7 items-center justify-center rounded-[5px] px-2 text-xs font-semibold tracking-tight transition ${
+              fontMenuOpen
+                ? 'bg-notion-active text-notion-text'
+                : 'text-notion-secondary hover:bg-notion-hover hover:text-notion-text'
+            }`}
+          >
+            Aa
+          </button>
+
+          {fontMenuOpen && (
+            <div className="absolute right-0 top-full z-40 mt-1 w-64 space-y-3 rounded-lg border border-notion-border-strong bg-notion-elevated p-3 shadow-xl">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-notion-text">Размер текста</span>
+                <button
+                  type="button"
+                  onClick={onResetTypography}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[0.65625rem] text-notion-secondary hover:bg-notion-hover hover:text-notion-text"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Сбросить
+                </button>
+              </div>
+
+              {/* UI Font Size */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[0.6875rem] text-notion-secondary">
+                  <span>Интерфейс</span>
+                  <span className="font-mono font-medium text-notion-text">{uiFontSize}px</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="Уменьшить шрифт интерфейса"
+                    onClick={() => onChangeUiFontSize(uiFontSize - 1)}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-[4px] border border-notion-border bg-notion-subtle text-notion-text hover:bg-notion-hover"
+                  >
+                    <Minus className="h-3 w-3" />
+                  </button>
+                  <div className="grid flex-1 grid-cols-3 gap-1">
+                    {[
+                      { label: 'S', size: 13 },
+                      { label: 'M', size: 14 },
+                      { label: 'L', size: 16 },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => onChangeUiFontSize(preset.size)}
+                        className={`rounded-[4px] py-1 text-[0.6875rem] font-medium transition ${
+                          uiFontSize === preset.size
+                            ? 'bg-notion-accent text-white'
+                            : 'border border-notion-border bg-notion-bg text-notion-secondary hover:bg-notion-hover hover:text-notion-text'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Увеличить шрифт интерфейса"
+                    onClick={() => onChangeUiFontSize(uiFontSize + 1)}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-[4px] border border-notion-border bg-notion-subtle text-notion-text hover:bg-notion-hover"
+                  >
+                    <Plus className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Code / Markup Font Size */}
+              <div className="space-y-1.5 border-t border-notion-border pt-2.5">
+                <div className="flex items-center justify-between text-[0.6875rem] text-notion-secondary">
+                  <span>Разметка (JSON / код)</span>
+                  <span className="font-mono font-medium text-notion-text">{codeFontSize}px</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="Уменьшить шрифт разметки"
+                    onClick={() => onChangeCodeFontSize(codeFontSize - 1)}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-[4px] border border-notion-border bg-notion-subtle text-notion-text hover:bg-notion-hover"
+                  >
+                    <Minus className="h-3 w-3" />
+                  </button>
+                  <div className="grid flex-1 grid-cols-3 gap-1">
+                    {[11, 13, 16].map((size) => (
+                      <button
+                        key={size}
+                        type="button"
+                        onClick={() => onChangeCodeFontSize(size)}
+                        className={`rounded-[4px] py-1 font-mono text-[0.6875rem] font-medium transition ${
+                          codeFontSize === size
+                            ? 'bg-notion-accent text-white'
+                            : 'border border-notion-border bg-notion-bg text-notion-secondary hover:bg-notion-hover hover:text-notion-text'
+                        }`}
+                      >
+                        {size}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Увеличить шрифт разметки"
+                    onClick={() => onChangeCodeFontSize(codeFontSize + 1)}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-[4px] border border-notion-border bg-notion-subtle text-notion-text hover:bg-notion-hover"
+                  >
+                    <Plus className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Theme Toggle */}
         <button
           type="button"
           onClick={onToggleTheme}
@@ -198,32 +432,27 @@ export function HeaderBar({
 
         <span className="mx-0.5 hidden h-4 w-px bg-notion-border md:inline-block" />
 
+        {/* Copy <script> */}
         <button
           type="button"
           disabled={!canExport}
           onClick={onCopyScript}
-          title="Скопировать <script> сниппет"
-          className="inline-flex items-center gap-1 rounded-[5px] border border-notion-border bg-notion-elevated px-2.5 py-1 text-xs font-medium text-notion-text transition hover:bg-notion-hover disabled:cursor-not-allowed disabled:opacity-55"
+          title={
+            canExport
+              ? 'Скопировать <script> сниппет'
+              : 'Заблокировано: исправьте ошибки в разделе «Проверка»'
+          }
+          className="inline-flex h-7 items-center gap-1 rounded-[5px] border border-notion-border bg-notion-elevated px-2.5 text-xs font-medium text-notion-text transition hover:bg-notion-hover disabled:cursor-not-allowed disabled:opacity-55"
         >
           {copied ? (
             <Check className="h-3.5 w-3.5 text-notion-green" />
           ) : (
             <Copy className="h-3.5 w-3.5 text-notion-secondary" />
           )}
-          <span className="hidden sm:inline">{copied ? 'Скопировано' : 'Copy'}</span>
+          <span className="hidden sm:inline">{copied ? 'Скопировано' : 'Копировать'}</span>
         </button>
 
-        <button
-          type="button"
-          disabled={!canExport}
-          onClick={onDownloadHtml}
-          title="Скачать готовый HTML-сниппет"
-          className="inline-flex items-center gap-1 rounded-[5px] px-2 py-1 text-xs font-medium text-notion-secondary transition hover:bg-notion-hover hover:text-notion-text disabled:cursor-not-allowed disabled:opacity-55"
-        >
-          <Download className="h-3.5 w-3.5" />
-          <span className="hidden md:inline">.html</span>
-        </button>
-
+        {/* Primary CTA */}
         <button
           type="button"
           disabled={isBlocked || !canExport}
@@ -233,7 +462,7 @@ export function HeaderBar({
               ? 'Сохранение релиза заблокировано Pre-publish Gate — исправьте ошибки валидации'
               : 'Сохранить локальный снапшот (LKG) в браузере'
           }
-          className="ml-0.5 inline-flex items-center gap-1.5 rounded-[5px] bg-notion-accent px-3 py-1 text-xs font-medium text-white transition hover:bg-notion-accent-hover disabled:cursor-not-allowed disabled:border disabled:border-notion-border-strong disabled:bg-notion-subtle disabled:text-notion-secondary disabled:opacity-100"
+          className="ml-0.5 inline-flex h-7 items-center gap-1.5 rounded-[5px] bg-notion-accent px-3 text-xs font-medium text-white transition hover:bg-notion-accent-hover disabled:cursor-not-allowed disabled:border disabled:border-notion-border-strong disabled:bg-notion-subtle disabled:text-notion-secondary disabled:opacity-100"
         >
           <Rocket className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">Сохранить релиз</span>

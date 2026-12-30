@@ -1,5 +1,6 @@
-import { Copy, FolderPlus, Layers, X } from 'lucide-react';
-import { useState } from 'react';
+import { Copy, FolderPlus, Globe, Layers, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { SiteMode } from '../domain/localProject';
 import type { BlueprintPreset } from '../domain/types';
 
 interface NewProjectModalProps {
@@ -11,6 +12,7 @@ interface NewProjectModalProps {
   onCreate: (input: {
     name: string;
     allowedHost: string;
+    siteMode: SiteMode;
     blueprint: BlueprintPreset | null;
   }) => Promise<void>;
 }
@@ -25,7 +27,19 @@ export function NewProjectModal({
 }: NewProjectModalProps) {
   const [name, setName] = useState('');
   const [allowedHost, setAllowedHost] = useState('');
-  const [selectedBlueprintId, setSelectedBlueprintId] = useState<string>(presets[0]?.id ?? 'blank');
+  const [siteMode, setSiteMode] = useState<SiteMode>('static');
+  const [selectedBlueprintId, setSelectedBlueprintId] = useState<string>('blank');
+
+  useEffect(() => {
+    if (!open) return;
+    setName('');
+    setAllowedHost('');
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -37,20 +51,29 @@ export function NewProjectModal({
     await onCreate({
       name: name.trim(),
       allowedHost: allowedHost.trim(),
+      siteMode,
       blueprint: selectedBlueprint,
     });
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-notion-bg p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg overflow-hidden rounded-xl border border-notion-border-strong bg-notion-elevated shadow-2xl">
-        <div className="flex items-center justify-between border-b border-notion-border px-4 py-3">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-notion-border-strong bg-notion-elevated shadow-2xl"
+      >
+        <div className="flex shrink-0 items-center justify-between border-b border-notion-border px-4 py-3">
           <div className="flex items-center gap-2">
             <FolderPlus className="h-4 w-4 text-notion-purple" />
             <div>
-              <h2 className="text-sm font-semibold text-notion-text">Новый клиентский проект</h2>
-              <p className="text-[11px] text-notion-secondary">
-                Blueprint клонируется в проект изолированно (не затрагивает другие сайты)
+              <h2 className="text-sm font-semibold text-notion-text">Новый проект</h2>
+              <p className="text-[0.6875rem] text-notion-secondary">
+                Создаётся изолированно и не затрагивает другие сайты
               </p>
             </div>
           </div>
@@ -65,9 +88,9 @@ export function NewProjectModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-3.5 p-4 text-xs">
+        <form onSubmit={handleSubmit} className="flex-1 space-y-3.5 overflow-y-auto p-4 text-xs">
           {error && (
-            <div className="rounded-md border border-notion-red-border bg-notion-red-bg px-3 py-2 text-[11px] text-notion-red">
+            <div className="rounded-md border border-notion-red-border bg-notion-red-bg px-3 py-2 text-[0.6875rem] text-notion-red">
               {error}
             </div>
           )}
@@ -86,7 +109,7 @@ export function NewProjectModal({
             </label>
 
             <label className="block space-y-1">
-              <span className="font-medium text-notion-secondary">Домен (allowed_host)</span>
+              <span className="font-medium text-notion-secondary">Домен сайта</span>
               <input
                 type="text"
                 required
@@ -97,15 +120,58 @@ export function NewProjectModal({
               />
             </label>
           </div>
-          <p className="text-[10px] text-notion-muted">
-            Сервер жёстко привязывает проект к домену: запросы с <code className="text-notion-secondary">localhost</code> или{' '}
-            <code className="text-notion-secondary">staging.*</code> отклоняются с 403.
+          <p className="text-[0.625rem] text-notion-muted">
+            Домен используется для нормализации ссылок и проверки целостности <code>@id</code>.
           </p>
+
+          <div className="space-y-1.5">
+            <span className="font-medium text-notion-secondary">Тип сайта</span>
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSiteMode('static');
+                  setSelectedBlueprintId('blank');
+                }}
+                className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 text-left transition ${
+                  siteMode === 'static'
+                    ? 'border-notion-purple-border bg-notion-purple-bg text-notion-text'
+                    : 'border-notion-border bg-notion-bg text-notion-secondary hover:border-notion-border-strong'
+                }`}
+              >
+                <Globe className="mt-0.5 h-3.5 w-3.5 shrink-0 text-notion-blue" />
+                <div>
+                  <div className="font-medium">Обычный сайт</div>
+                  <div className="text-[0.65625rem] text-notion-secondary">
+                    Весь сайт, страницы и локальные переменные (без WP)
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSiteMode('cms')}
+                className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 text-left transition ${
+                  siteMode === 'cms'
+                    ? 'border-notion-purple-border bg-notion-purple-bg text-notion-text'
+                    : 'border-notion-border bg-notion-bg text-notion-secondary hover:border-notion-border-strong'
+                }`}
+              >
+                <Layers className="mt-0.5 h-3.5 w-3.5 shrink-0 text-notion-purple" />
+                <div>
+                  <div className="font-medium">CMS / WordPress</div>
+                  <div className="text-[0.65625rem] text-notion-secondary">
+                    Шаблоны, переменные {'{{ }}'}, Overrides и WP Push
+                  </div>
+                </div>
+              </button>
+            </div>
+          </div>
 
           <div className="space-y-1.5">
             <div className="flex items-center gap-1.5 font-medium text-notion-secondary">
               <Copy className="h-3.5 w-3.5 text-notion-purple" />
-              Клонировать Blueprint из библиотеки агентства
+              Стартовый шаблон (можно изменить позже)
             </div>
 
             <div className="grid grid-cols-1 gap-1.5">
@@ -124,9 +190,9 @@ export function NewProjectModal({
                   >
                     <div>
                       <div className="font-medium">{p.name}</div>
-                      <div className="text-[11px] text-notion-secondary">{p.description}</div>
+                      <div className="text-[0.6875rem] text-notion-secondary">{p.description}</div>
                     </div>
-                    <span className="shrink-0 rounded bg-notion-subtle px-1.5 py-0.5 font-mono text-[10px] text-notion-purple">
+                    <span className="shrink-0 rounded bg-notion-subtle px-1.5 py-0.5 font-mono text-[0.625rem] text-notion-purple">
                       {p.templates?.length ?? 1} шабл.
                     </span>
                   </button>
@@ -145,7 +211,7 @@ export function NewProjectModal({
                 <Layers className="h-3.5 w-3.5 text-notion-secondary" />
                 <div>
                   <div className="font-medium">Пустой проект</div>
-                  <div className="text-[11px] text-notion-secondary">
+                  <div className="text-[0.6875rem] text-notion-secondary">
                     Чистый старт без готовых узлов и шаблонов
                   </div>
                 </div>

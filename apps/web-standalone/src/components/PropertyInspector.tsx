@@ -10,7 +10,6 @@ import {
   Pencil,
   Plus,
   Repeat,
-  Search,
   Settings2,
   Trash2,
 } from 'lucide-react';
@@ -21,6 +20,7 @@ import {
   pathKey,
   type BlockPath,
 } from '../domain/blockTree';
+import type { SiteMode } from '../domain/localProject';
 import {
   MVP_SCHEMA_TYPES,
   type ConnectorDiscovery,
@@ -33,6 +33,7 @@ import {
   buildDiscoveryVariableGroups,
   getPropertiesForType,
   lookupCompiledFieldValue,
+  validateFieldValue,
   type ArrayVariableInfo,
   type EntityRefOption,
   type PropertySuggestion,
@@ -40,6 +41,8 @@ import {
 
 import { getFieldHint } from '../domain/fieldHints';
 import { FieldHintTooltip } from './FieldHintTooltip';
+import { NotionSelect, type NotionSelectOption } from './NotionSelect';
+import { OverlayScrollArea } from './OverlayScrollArea';
 import { TemplateTokenInput } from './TemplateTokenInput';
 
 export interface BlockMetaPatch {
@@ -62,6 +65,7 @@ interface PropertyInspectorProps {
   allEntities: EntityRefOption[];
   availableVariables: string[];
   arrayVariables: ArrayVariableInfo[];
+  siteMode?: SiteMode;
   discovery?: ConnectorDiscovery | null;
   compiledJsonLd: Record<string, unknown> | undefined;
   onSelectPath: (path: BlockPath) => void;
@@ -171,6 +175,7 @@ interface BlockContentProps {
   allEntities: EntityRefOption[];
   availableVariables: string[];
   arrayVariables: ArrayVariableInfo[];
+  siteMode?: SiteMode;
   discovery?: ConnectorDiscovery | null;
   compiledJsonLd: Record<string, unknown> | undefined;
   onToggleCollapse: (key: string) => void;
@@ -202,6 +207,7 @@ function BlockContent({
   allEntities,
   availableVariables,
   arrayVariables,
+  siteMode = 'cms',
   discovery,
   compiledJsonLd,
   onToggleCollapse,
@@ -217,6 +223,48 @@ function BlockContent({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [openVarField, setOpenVarField] = useState<string | null>(null);
   const [varQuery, setVarQuery] = useState('');
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const varPopoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const onDocClick = (event: MouseEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(event.target as Node)) {
+        setPickerOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPickerOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [pickerOpen]);
+
+  useEffect(() => {
+    if (!openVarField) return;
+    const onDocClick = (event: MouseEvent) => {
+      if (varPopoverRef.current && !varPopoverRef.current.contains(event.target as Node)) {
+        setOpenVarField(null);
+        setVarQuery('');
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenVarField(null);
+        setVarQuery('');
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openVarField]);
 
   const discoveryGroups = useMemo(
     () => buildDiscoveryVariableGroups(discovery ?? null),
@@ -304,10 +352,15 @@ function BlockContent({
   const handlePickProperty = (prop: PropertySuggestion) => {
     if (prop.isNestedObject) {
       const matchingPreset = nestedSuggestions.find((s) => s.fieldKey === prop.name);
+      const matchingEntity =
+        allEntities.find((e) => e.layer === 'global' && prop.ranges.includes(e.schemaType)) ??
+        allEntities.find((e) => prop.ranges.includes(e.schemaType));
       const targetRange = prop.ranges[0] ?? 'Thing';
-      const initialValue = matchingPreset
-        ? matchingPreset.value
-        : { '@type': targetRange, name: '' };
+      const initialValue = matchingEntity
+        ? { '@id': matchingEntity.atId }
+        : matchingPreset
+          ? matchingPreset.value
+          : { '@type': targetRange, name: '' };
       onAddNestedBlock(path, prop.name, initialValue);
     } else {
       onUpdateFieldAtPath(path, prop.name, '');
@@ -339,89 +392,44 @@ function BlockContent({
     setVarQuery('');
   };
 
-  const statusDotForField = (key: string) => {
-    if (requiredSet.has(key)) {
-      return (
-        <span
-          title="Required — обязательное поле"
-          className="h-1.5 w-1.5 shrink-0 rounded-full bg-notion-red ring-2 ring-notion-red-border"
-        />
-      );
-    }
-    if (recommendedSet.has(key)) {
-      return (
-        <span
-          title="Recommended — рекомендуемое поле"
-          className="h-1.5 w-1.5 shrink-0 rounded-full bg-notion-amber ring-2 ring-notion-amber-border"
-        />
-      );
-    }
-    return <span className="h-1.5 w-1.5 shrink-0" />;
-  };
-
   return (
     <div className="space-y-1.5">
       {/* Header + Add Field/Block Picker */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5">
+      <div ref={pickerRef} className="relative flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex items-center gap-2.5">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-notion-secondary">
+          <span className="text-[0.6875rem] font-semibold uppercase tracking-wider text-notion-secondary">
             Поля ({scalarEntries.length})
             {nestedEntries.length > 0 && ` · Вложения (${nestedEntries.length})`}
           </span>
-          <span className="hidden items-center gap-2 text-[10px] text-notion-muted sm:inline-flex">
-            <span className="inline-flex items-center gap-1">
-              <span className="h-1.5 w-1.5 rounded-full bg-notion-red" />
-              Req
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-1.5 w-1.5 rounded-full bg-notion-amber" />
-              Rec
-            </span>
-          </span>
         </div>
 
-        <div className="relative">
-          <div className="flex items-center gap-1">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-notion-muted" />
-              <input
-                type="text"
-                value={fieldQuery}
-                onFocus={() => setPickerOpen(true)}
-                onChange={(e) => {
-                  setFieldQuery(e.target.value);
-                  setPickerOpen(true);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleAddCustomField();
-                  } else if (e.key === 'Escape') {
-                    setPickerOpen(false);
-                  }
-                }}
-                placeholder="Добавить поле / блок..."
-                className="w-44 rounded border border-notion-border-strong bg-notion-subtle py-0.5 pl-6 pr-2 text-[11px] text-notion-text placeholder:text-notion-muted focus:border-notion-accent focus:outline-none"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                if (fieldQuery.trim()) {
-                  handleAddCustomField();
-                } else {
-                  setPickerOpen((v) => !v);
-                }
-              }}
-              className="inline-flex items-center gap-1 rounded bg-notion-purple-bg px-1.5 py-0.5 text-[11px] font-medium text-notion-purple ring-1 ring-notion-purple-border hover:bg-notion-purple-bg"
-            >
-              <Plus className="h-3 w-3" /> Добавить
-            </button>
-          </div>
+        <div className="flex h-6 w-48 items-center gap-1.5 rounded border border-notion-border-strong bg-notion-subtle px-2 focus-within:border-notion-accent">
+          <Plus className="h-3 w-3 shrink-0 text-notion-purple" />
+          <input
+            type="text"
+            value={fieldQuery}
+            onFocus={() => setPickerOpen(true)}
+            onClick={() => setPickerOpen(true)}
+            onChange={(e) => {
+              setFieldQuery(e.target.value);
+              setPickerOpen(true);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleAddCustomField();
+              } else if (e.key === 'Escape') {
+                setPickerOpen(false);
+              }
+            }}
+            placeholder="Добавить поле / блок..."
+            className="h-full min-w-0 flex-1 bg-transparent py-0 text-[0.6875rem] leading-none text-notion-text placeholder:text-notion-muted focus:outline-none"
+          />
+        </div>
 
-          {pickerOpen && (
-            <div className="absolute right-0 z-30 mt-1.5 w-80 rounded-lg border border-notion-border-strong bg-notion-elevated shadow-2xl">
-              <div className="flex items-center justify-between border-b border-notion-border px-3 py-1.5 text-[11px] text-notion-secondary">
+        {pickerOpen && (
+          <div className="absolute right-0 top-full z-30 mt-1.5 w-full max-w-sm rounded-lg border border-notion-border-strong bg-notion-elevated shadow-2xl">
+              <div className="flex items-center justify-between border-b border-notion-border px-3 py-1.5 text-[0.6875rem] text-notion-secondary">
                 <span>
                   Свойства для <strong className="text-notion-text">{schemaType ?? 'Thing'}</strong>
                 </span>
@@ -437,7 +445,7 @@ function BlockContent({
               <div className="max-h-64 overflow-y-auto p-1.5 space-y-2">
                 {!fieldQuery.trim() && nestedSuggestions.length > 0 && (
                   <div>
-                    <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-notion-green">
+                    <div className="px-2 py-0.5 text-[0.625rem] font-semibold uppercase tracking-wider text-notion-green">
                       Готовые вложенные блоки
                     </div>
                     <ul className="space-y-0.5">
@@ -461,7 +469,7 @@ function BlockContent({
                 )}
 
                 <div>
-                  <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-notion-secondary">
+                  <div className="px-2 py-0.5 text-[0.625rem] font-semibold uppercase tracking-wider text-notion-secondary">
                     Свойства Schema.org
                   </div>
                   <ul className="space-y-0.5">
@@ -491,7 +499,7 @@ function BlockContent({
                               className="w-full rounded-md px-2.5 py-1.5 text-left text-xs hover:bg-notion-hover"
                             >
                               <div className="flex items-center justify-between gap-2">
-                                <div className="flex min-w-0 items-center gap-1.5">
+                                <div className="flex min-w-0 items-center gap-2">
                                   {prop.isNestedObject && (
                                     <Braces className="h-3 w-3 shrink-0 text-notion-green" />
                                   )}
@@ -499,21 +507,21 @@ function BlockContent({
                                     {prop.name}
                                   </span>
                                   {prop.group === 'required' && (
-                                    <span className="rounded bg-notion-red-bg px-1 py-0.2 text-[9px] font-semibold text-notion-red">
+                                    <span className="rounded bg-notion-red-bg px-1 py-0.2 text-[0.5625rem] font-semibold text-notion-red">
                                       REQ
                                     </span>
                                   )}
                                   {prop.group === 'recommended' && (
-                                    <span className="rounded bg-notion-amber-bg px-1 py-0.2 text-[9px] font-semibold text-notion-amber">
+                                    <span className="rounded bg-notion-amber-bg px-1 py-0.2 text-[0.5625rem] font-semibold text-notion-amber">
                                       REC
                                     </span>
                                   )}
                                 </div>
-                                <span className="shrink-0 font-mono text-[10px] text-notion-secondary">
+                                <span className="shrink-0 font-mono text-[0.625rem] text-notion-secondary">
                                   {prop.ranges.slice(0, 2).join(' | ')}
                                 </span>
                               </div>
-                              <div className="mt-0.5 truncate text-[10px] text-notion-secondary">
+                              <div className="mt-0.5 truncate text-[0.625rem] text-notion-secondary">
                                 {propHint.description}
                               </div>
                             </button>
@@ -526,7 +534,6 @@ function BlockContent({
               </div>
             </div>
           )}
-        </div>
       </div>
 
       {/* Missing required pills */}
@@ -544,7 +551,7 @@ function BlockContent({
                     if (suggestion) handlePickProperty(suggestion);
                     else onUpdateFieldAtPath(path, missingReq, '');
                   }}
-                  className="inline-flex items-center gap-1 rounded bg-notion-red-bg px-1.5 py-0.5 text-[10px] text-notion-red ring-1 ring-notion-red-border hover:bg-notion-red-bg"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded bg-notion-red-bg px-1.5 py-0.5 text-[0.625rem] text-notion-red ring-1 ring-notion-red-border transition hover:opacity-85"
                 >
                   <Plus className="h-2.5 w-2.5" /> REQ: {missingReq}
                 </button>
@@ -572,11 +579,61 @@ function BlockContent({
                   )
                 : null;
 
+            const hasEmptyVarResolution =
+              rawStr.includes('{{') && (!compiledPreview || compiledPreview.trim() === '');
+            const isFieldFilled = unsetDir
+              ? true
+              : mergeDir
+                ? mergeDir.items.some((i) => String(i).trim() !== '')
+                : plainArr
+                  ? plainArr.some((i) => String(i).trim() !== '')
+                  : rawStr.trim() !== '' && !hasEmptyVarResolution;
+            const isRequiredEmpty =
+              requiredSet.has(key) &&
+              !unsetDir &&
+              !mergeDir &&
+              !plainArr &&
+              !isFieldFilled;
+            const isRecommendedEmpty =
+              recommendedSet.has(key) &&
+              !unsetDir &&
+              !mergeDir &&
+              !plainArr &&
+              !isFieldFilled;
+
+            const resolvedForValidation = rawStr.includes('{{') ? compiledPreview : rawStr;
+            const fieldFormatError =
+              !unsetDir && !mergeDir && !plainArr
+                ? validateFieldValue(
+                    key,
+                    resolvedForValidation,
+                    vocab?.properties[key]?.ranges,
+                  )
+                : null;
+            const hasRowError = isRequiredEmpty || Boolean(fieldFormatError);
+
             return (
-              <div key={key} className="px-2 py-1 hover:bg-notion-hover">
-                <div className="relative flex items-center gap-1.5">
-                  <div className="flex w-24 shrink-0 items-center gap-1 xl:w-28">
-                    {statusDotForField(key)}
+              <div
+                key={key}
+                className="relative px-2.5 py-1 transition first:rounded-t-[5px] last:rounded-b-[5px] hover:bg-notion-hover"
+              >
+                {(hasRowError || isRecommendedEmpty) && (
+                  <span
+                    aria-hidden="true"
+                    title={
+                      fieldFormatError
+                        ? fieldFormatError
+                        : isRequiredEmpty
+                          ? 'Required — заполните обязательное поле'
+                          : 'Recommended — рекомендуется заполнить'
+                    }
+                    className={`pointer-events-none absolute -left-[4px] top-0.5 bottom-0.5 w-[3px] rounded-l-full ${
+                      hasRowError ? 'bg-notion-red' : 'bg-notion-amber'
+                    }`}
+                  />
+                )}
+                <div className="relative flex flex-col gap-1 @[440px]:flex-row @[440px]:items-start @[440px]:gap-1.5">
+                  <div className="flex shrink-0 items-center @[440px]:w-24 @[440px]:pt-1 xl:@[440px]:w-28">
                     <FieldHintTooltip
                       fieldKey={key}
                       schemaType={schemaType}
@@ -589,7 +646,11 @@ function BlockContent({
                       }
                       ranges={vocab?.properties[key]?.ranges}
                     >
-                      <span className="truncate font-mono text-[11px] font-medium text-notion-text">
+                      <span
+                        className={`truncate font-mono text-[0.6875rem] font-medium ${
+                          hasRowError ? 'text-notion-red' : 'text-notion-text'
+                        }`}
+                      >
                         {key}
                       </span>
                     </FieldHintTooltip>
@@ -597,37 +658,40 @@ function BlockContent({
 
                   <div className="relative min-w-0 flex-1">
                     {unsetDir ? (
-                      <div className="flex items-center justify-between rounded border border-notion-amber-border bg-notion-amber-bg px-2 py-0.5 text-[11px] text-notion-amber">
+                      <div className="flex items-center justify-between rounded border border-notion-amber-border bg-notion-amber-bg px-2 py-0.5 text-[0.6875rem] text-notion-amber">
                         <span>$unset</span>
                         <button
                           type="button"
                           onClick={() => onUpdateFieldAtPath(path, key, '')}
-                          className="text-[10px] underline hover:text-notion-amber"
+                          className="text-[0.625rem] underline hover:text-notion-amber"
                         >
                           Вернуть
                         </button>
                       </div>
                     ) : mergeDir ? (
                       <div className="space-y-1 rounded border border-notion-purple-border bg-notion-bg p-1.5">
-                        <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                        <div className="flex items-center justify-between gap-1.5 text-[0.6875rem]">
                           <span className="flex items-center gap-1 font-medium text-notion-purple">
                             <ListPlus className="h-3 w-3" />
                             $merge
                           </span>
-                          <select
+                          <NotionSelect
+                            size="xs"
                             value={mergeDir.$merge}
-                            onChange={(e) =>
+                            onChange={(nextVal) =>
                               onUpdateFieldAtPath(path, key, {
-                                $merge: e.target.value,
+                                $merge: nextVal,
                                 items: mergeDir.items,
                               })
                             }
-                            className="rounded border border-notion-border-strong bg-notion-subtle px-1.5 py-0.5 text-[11px] text-notion-text"
-                          >
-                            <option value="append">append</option>
-                            <option value="replace">replace</option>
-                            <option value="remove">remove</option>
-                          </select>
+                            menuMinWidth={110}
+                            align="right"
+                            options={[
+                              { value: 'append', label: 'append' },
+                              { value: 'replace', label: 'replace' },
+                              { value: 'remove', label: 'remove' },
+                            ]}
+                          />
                         </div>
                         <div className="space-y-1">
                           {mergeDir.items.map((item, idx) => (
@@ -667,7 +731,7 @@ function BlockContent({
                                 items: [...mergeDir.items, ''],
                               })
                             }
-                            className="inline-flex items-center gap-1 text-[10px] text-notion-purple hover:text-notion-purple"
+                            className="inline-flex items-center gap-1 text-[0.625rem] text-notion-purple hover:text-notion-purple"
                           >
                             <Plus className="h-2.5 w-2.5" /> Добавить
                           </button>
@@ -705,7 +769,7 @@ function BlockContent({
                         <button
                           type="button"
                           onClick={() => onUpdateFieldAtPath(path, key, [...plainArr, ''])}
-                          className="inline-flex items-center gap-1 text-[10px] text-notion-purple hover:text-notion-purple"
+                          className="inline-flex items-center gap-1 text-[0.625rem] text-notion-purple hover:text-notion-purple"
                         >
                           <Plus className="h-2.5 w-2.5" /> Добавить
                         </button>
@@ -714,12 +778,33 @@ function BlockContent({
                       <TemplateTokenInput
                         value={rawStr}
                         onChange={(next) => onUpdateFieldAtPath(path, key, parseScalar(next))}
-                        placeholder="Значение или {{переменная}}"
+                        invalid={hasRowError}
+                        placeholder={
+                          isRequiredEmpty ? 'Обязательное поле' : 'Значение или {{переменная}}'
+                        }
                       />
+                    )}
+                    {fieldFormatError ? (
+                      <div className="mt-0.5 truncate px-1.5 text-[0.625rem] font-medium leading-tight text-notion-red">
+                        {compiledPreview !== null && compiledPreview !== rawStr
+                          ? `${compiledPreview} · ${fieldFormatError}`
+                          : fieldFormatError}
+                      </div>
+                    ) : isRequiredEmpty && hasEmptyVarResolution ? (
+                      <div className="mt-0.5 truncate px-1.5 text-[0.625rem] font-medium leading-tight text-notion-red">
+                        Переменная пуста — заполните значение в «Переменных»
+                      </div>
+                    ) : (
+                      compiledPreview !== null &&
+                      compiledPreview !== rawStr && (
+                        <div className="mt-0.5 truncate px-1.5 font-mono text-[0.625rem] leading-tight text-notion-secondary">
+                          {compiledPreview}
+                        </div>
+                      )
                     )}
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-0.5">
+                  <div className="flex shrink-0 items-center gap-0.5 @[440px]:pt-0.5">
                     {!unsetDir && !mergeDir && !plainArr && (
                       <button
                         type="button"
@@ -728,7 +813,7 @@ function BlockContent({
                           setVarQuery('');
                           setOpenVarField((prev) => (prev === key ? null : key));
                         }}
-                        className={`rounded border px-1.5 py-0.5 font-mono text-[10px] leading-tight transition ${
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[0.625rem] leading-tight transition ${
                           openVarField === key
                             ? 'border-notion-purple-border bg-notion-purple-bg text-notion-purple'
                             : 'border-notion-border-strong bg-notion-subtle text-notion-purple hover:bg-notion-active'
@@ -741,7 +826,7 @@ function BlockContent({
                       <button
                         type="button"
                         onClick={() => onUpdateFieldAtPath(path, key, { $unset: true })}
-                        className="rounded bg-notion-subtle px-1 py-0.5 text-[9px] text-notion-amber hover:bg-notion-active"
+                        className="rounded bg-notion-subtle px-1 py-0.5 text-[0.5625rem] text-notion-amber hover:bg-notion-active"
                       >
                         $unset
                       </button>
@@ -757,8 +842,11 @@ function BlockContent({
                   </div>
 
                   {openVarField === key && !unsetDir && !mergeDir && !plainArr && (
-                    <div className="absolute right-0 top-full z-30 mt-1 w-[min(18rem,100%)] rounded-lg border border-notion-border-strong bg-notion-elevated p-1.5 shadow-xl">
-                      <div className="mb-1 flex items-center justify-between px-2 py-0.5 text-[10px] text-notion-secondary">
+                    <div
+                      ref={varPopoverRef}
+                      className="absolute right-0 top-full z-30 mt-1 w-[min(18rem,100%)] rounded-lg border border-notion-border-strong bg-notion-elevated p-1.5 shadow-xl"
+                    >
+                      <div className="mb-1 flex items-center justify-between px-2 py-0.5 text-[0.625rem] text-notion-secondary">
                         <span>Переменные</span>
                         <button
                           type="button"
@@ -777,13 +865,13 @@ function BlockContent({
                           value={varQuery}
                           onChange={(e) => setVarQuery(e.target.value)}
                           placeholder="Поиск переменной..."
-                          className="w-full rounded border border-notion-border-strong bg-notion-bg px-2 py-1 text-[11px] text-notion-text placeholder:text-notion-muted focus:border-notion-accent focus:outline-none"
+                          className="w-full rounded border border-notion-border-strong bg-notion-bg px-2 py-1 text-[0.6875rem] text-notion-text placeholder:text-notion-muted focus:border-notion-accent focus:outline-none"
                         />
                       </div>
                       <div className="max-h-64 overflow-y-auto space-y-2">
                         {filteredLoopVars.length > 0 && (
                           <div>
-                            <div className="px-2 py-0.5 text-[10px] font-semibold text-notion-amber">
+                            <div className="px-2 py-0.5 text-[0.625rem] font-semibold text-notion-amber">
                               Переменные цикла ({repeatSource})
                             </div>
                             <ul className="space-y-0.5">
@@ -792,7 +880,7 @@ function BlockContent({
                                   <button
                                     type="button"
                                     onClick={() => insertVarIntoField(key, v)}
-                                    className="w-full rounded px-2 py-1 text-left font-mono text-[11px] text-notion-amber hover:bg-notion-hover"
+                                    className="w-full rounded px-2 py-1 text-left font-mono text-[0.6875rem] text-notion-amber hover:bg-notion-hover"
                                   >
                                     {`{{${v}}}`}
                                   </button>
@@ -820,7 +908,7 @@ function BlockContent({
                                   : 'text-notion-purple';
                           return (
                             <div key={group.source}>
-                              <div className={`px-2 py-0.5 text-[10px] font-semibold ${headerClass}`}>
+                              <div className={`px-2 py-0.5 text-[0.625rem] font-semibold ${headerClass}`}>
                                 {group.label}
                               </div>
                               <ul className="space-y-0.5">
@@ -832,14 +920,14 @@ function BlockContent({
                                       className="w-full rounded px-2 py-1 text-left hover:bg-notion-hover"
                                     >
                                       <div className="flex items-center justify-between gap-2">
-                                        <span className={`truncate font-mono text-[11px] ${keyClass}`}>
+                                        <span className={`truncate font-mono text-[0.6875rem] ${keyClass}`}>
                                           {`{{${field.key}}}`}
                                         </span>
-                                        <span className="shrink-0 rounded bg-notion-subtle px-1 py-px font-mono text-[9px] text-notion-secondary">
+                                        <span className="shrink-0 rounded bg-notion-subtle px-1 py-px font-mono text-[0.5625rem] text-notion-secondary">
                                           {field.value_type}
                                         </span>
                                       </div>
-                                      <div className="truncate text-[10px] text-notion-secondary">
+                                      <div className="truncate text-[0.625rem] text-notion-secondary">
                                         {field.label}
                                       </div>
                                     </button>
@@ -851,7 +939,7 @@ function BlockContent({
                         })}
                         {projectVariables.length > 0 && (
                           <div>
-                            <div className="px-2 py-0.5 text-[10px] font-semibold text-notion-secondary">
+                            <div className="px-2 py-0.5 text-[0.625rem] font-semibold text-notion-secondary">
                               Переменные проекта
                             </div>
                             <ul className="space-y-0.5">
@@ -860,7 +948,7 @@ function BlockContent({
                                   <button
                                     type="button"
                                     onClick={() => insertVarIntoField(key, v)}
-                                    className="w-full rounded px-2 py-1 text-left font-mono text-[11px] text-notion-purple hover:bg-notion-hover"
+                                    className="w-full rounded px-2 py-1 text-left font-mono text-[0.6875rem] text-notion-purple hover:bg-notion-hover"
                                   >
                                     {`{{${v}}}`}
                                   </button>
@@ -872,7 +960,7 @@ function BlockContent({
                         {filteredLoopVars.length === 0 &&
                           filteredDiscoveryGroups.length === 0 &&
                           projectVariables.length === 0 && (
-                            <div className="px-2 py-2 text-center text-[11px] text-notion-muted">
+                            <div className="px-2 py-2 text-center text-[0.6875rem] text-notion-muted">
                               Переменные не найдены
                             </div>
                           )}
@@ -880,12 +968,6 @@ function BlockContent({
                     </div>
                   )}
                 </div>
-
-                {compiledPreview !== null && compiledPreview !== rawStr && (
-                  <div className="mt-0.5 truncate pl-[118px] pr-10 font-mono text-[10px] leading-tight text-notion-green sm:pl-[134px]">
-                    → {compiledPreview}
-                  </div>
-                )}
               </div>
             );
           })}
@@ -926,6 +1008,7 @@ function BlockContent({
                     allEntities={allEntities}
                     availableVariables={availableVariables}
                     arrayVariables={arrayVariables}
+                    siteMode={siteMode}
                     discovery={discovery}
                     compiledJsonLd={compiledJsonLd}
                     onToggleCollapse={onToggleCollapse}
@@ -961,6 +1044,7 @@ function BlockContent({
                 allEntities={allEntities}
                 availableVariables={availableVariables}
                 arrayVariables={arrayVariables}
+                siteMode={siteMode}
                 discovery={discovery}
                 compiledJsonLd={compiledJsonLd}
                 onToggleCollapse={onToggleCollapse}
@@ -996,6 +1080,7 @@ interface NestedBlockCardProps {
   allEntities: EntityRefOption[];
   availableVariables: string[];
   arrayVariables: ArrayVariableInfo[];
+  siteMode?: SiteMode;
   discovery?: ConnectorDiscovery | null;
   compiledJsonLd: Record<string, unknown> | undefined;
   onToggleCollapse: (key: string) => void;
@@ -1028,6 +1113,7 @@ function NestedBlockCard({
   allEntities,
   availableVariables,
   arrayVariables,
+  siteMode = 'cms',
   discovery,
   compiledJsonLd,
   onToggleCollapse,
@@ -1084,6 +1170,48 @@ function NestedBlockCard({
       ? 'border-notion-amber-border bg-notion-amber-bg'
       : 'border-notion-green-border bg-notion-elevated';
 
+  const lastSeg = path.segments[path.segments.length - 1];
+  const rawFieldKey = lastSeg?.kind === 'field' ? lastSeg.key : null;
+  const parentPath: BlockPath = {
+    nodeId: path.nodeId,
+    segments: path.segments.slice(0, -1),
+  };
+
+  const handleConvertToInlineBlock = () => {
+    if (!rawFieldKey) return;
+    const scalarRanges = new Set([
+      'Text',
+      'URL',
+      'Number',
+      'Integer',
+      'Boolean',
+      'Date',
+      'DateTime',
+    ]);
+    const propRanges = vocab?.properties[rawFieldKey]?.ranges ?? [];
+    const targetType =
+      linkedEntity?.schemaType ??
+      propRanges.find((r) => !scalarRanges.has(r)) ??
+      'Thing';
+
+    const standaloneObj: Record<string, unknown> = { '@type': targetType };
+    const reqFields = rules?.types[targetType]?.required ?? [];
+    let addedField = false;
+    for (const reqProp of reqFields) {
+      if (reqProp.startsWith('@') || reqProp.startsWith('$')) continue;
+      const reqRanges = vocab?.properties[reqProp]?.ranges ?? [];
+      const isNestedOnly =
+        reqRanges.length > 0 && reqRanges.every((r) => !scalarRanges.has(r));
+      if (isNestedOnly) continue;
+      standaloneObj[reqProp] = '';
+      addedField = true;
+    }
+    if (!addedField) {
+      standaloneObj.name = '';
+    }
+    onUpdateFieldAtPath(parentPath, rawFieldKey, standaloneObj);
+  };
+
   if (isIdRef) {
     return (
       <div
@@ -1092,8 +1220,8 @@ function NestedBlockCard({
           isSelected ? 'ring-1 ring-notion-purple-border' : ''
         }`}
       >
-        <div className="flex items-center gap-1.5">
-          <div className="flex w-28 shrink-0 items-center gap-1.5 sm:w-32">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex w-24 shrink-0 items-center gap-1.5 @[440px]:w-28">
             <span
               title="Ссылка @id на существующий Элемент графа (без дублирования полей)"
               className="shrink-0"
@@ -1105,38 +1233,52 @@ function NestedBlockCard({
               schemaType={parentSchemaType}
               ranges={vocab?.properties[fieldKey]?.ranges}
             >
-              <span className="truncate font-mono text-[11px] font-semibold text-notion-text">
+              <span className="truncate font-mono text-[0.6875rem] font-semibold text-notion-text">
                 {fieldKey}
               </span>
             </FieldHintTooltip>
           </div>
 
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[130px] flex-1">
             {manualIdMode ? (
               <input
                 type="text"
                 value={value['@id']}
                 onChange={(e) => onUpdateMetaAtPath(path, { targetId: e.target.value })}
                 placeholder="{{site.url}}/#entity"
-                className="w-full rounded border border-notion-blue-border bg-notion-bg px-2 py-0.5 font-mono text-xs text-notion-text focus:border-notion-blue-border focus:outline-none"
+                className="h-6 w-full rounded border border-notion-blue-border bg-notion-bg px-2 py-0 font-mono text-xs text-notion-text focus:border-notion-blue-border focus:outline-none"
               />
             ) : (
-              <select
+              <NotionSelect
+                size="sm"
                 value={linkedEntity?.atId ?? ''}
-                onChange={(e) => {
-                  if (e.target.value) {
-                    onUpdateMetaAtPath(path, { targetId: e.target.value });
+                placeholder="— Выберите Элемент графа —"
+                className="w-full"
+                buttonClassName="bg-notion-bg"
+                menuMinWidth={260}
+                options={(() => {
+                  const opts: NotionSelectOption[] = allEntities.map((ent) => ({
+                    value: ent.atId,
+                    label: ent.displayName,
+                  }));
+                  if (rawFieldKey) {
+                    opts.push({
+                      value: '__inline__',
+                      label: '+ Отдельный блок (свои поля)',
+                      accent: 'green',
+                      dividerBefore: opts.length > 0,
+                    });
+                  }
+                  return opts;
+                })()}
+                onChange={(nextVal) => {
+                  if (nextVal === '__inline__') {
+                    handleConvertToInlineBlock();
+                  } else if (nextVal) {
+                    onUpdateMetaAtPath(path, { targetId: nextVal });
                   }
                 }}
-                className="w-full min-w-0 max-w-full truncate rounded border border-notion-border-strong bg-notion-bg px-2 py-0.5 text-xs text-notion-text focus:border-notion-accent focus:outline-none"
-              >
-                <option value="">— Выберите Элемент графа —</option>
-                {allEntities.map((ent) => (
-                  <option key={`${ent.layer}-${ent.nodeId}`} value={ent.atId}>
-                    {ent.displayName}
-                  </option>
-                ))}
-              </select>
+              />
             )}
           </div>
 
@@ -1145,7 +1287,7 @@ function NestedBlockCard({
               type="button"
               onClick={() => setManualIdMode((v) => !v)}
               title="Указать @id вручную"
-              className={`rounded p-1 transition ${
+              className={`inline-flex h-6 w-6 items-center justify-center rounded transition ${
                 manualIdMode
                   ? 'bg-notion-blue-bg text-notion-blue'
                   : 'text-notion-muted hover:bg-notion-hover hover:text-notion-text'
@@ -1158,7 +1300,7 @@ function NestedBlockCard({
                 type="button"
                 onClick={() => onJumpToIdRef(value['@id'])}
                 title={`Перейти к ${linkedEntity.schemaType} (${linkedEntity.layer})`}
-                className="inline-flex items-center gap-0.5 rounded bg-notion-blue-bg px-1.5 py-0.5 text-[10px] font-medium text-notion-blue hover:bg-notion-blue-bg"
+                className="inline-flex h-6 w-6 items-center justify-center rounded bg-notion-blue-bg text-[0.625rem] font-medium text-notion-blue hover:bg-notion-blue-bg"
               >
                 <ArrowUpRight className="h-3 w-3" />
               </button>
@@ -1167,7 +1309,7 @@ function NestedBlockCard({
               type="button"
               onClick={() => onDeleteBlock(path)}
               title="Удалить ссылку"
-              className="rounded p-1 text-notion-muted hover:bg-notion-red-bg hover:text-notion-red"
+              className="inline-flex h-6 w-6 items-center justify-center rounded text-notion-muted hover:bg-notion-red-bg hover:text-notion-red"
             >
               <Trash2 className="h-3 w-3" />
             </button>
@@ -1176,6 +1318,41 @@ function NestedBlockCard({
       </div>
     );
   }
+
+  const linkCandidate =
+    !isIdRef && !isRepeat && rawFieldKey
+      ? (allEntities.find(
+          (e) => e.layer === 'global' && Boolean(childSchemaType) && e.schemaType === childSchemaType,
+        ) ??
+        allEntities.find((e) => Boolean(childSchemaType) && e.schemaType === childSchemaType) ??
+        allEntities[0])
+      : undefined;
+
+  const allowedNestedTypes = (() => {
+    if (isRepeat) return [] as string[];
+    const scalarRanges = new Set([
+      'Text',
+      'URL',
+      'Number',
+      'Integer',
+      'Boolean',
+      'Date',
+      'DateTime',
+    ]);
+    const propRanges = vocab?.properties[rawFieldKey ?? fieldKey]?.ranges ?? [];
+    const list: string[] = [];
+    for (const r of propRanges) {
+      if (scalarRanges.has(r)) continue;
+      if (!list.includes(r)) list.push(r);
+      if (r === 'Organization' && !propRanges.includes('LocalBusiness') && !list.includes('LocalBusiness')) {
+        list.push('LocalBusiness');
+      }
+    }
+    if (childSchemaType && !list.includes(childSchemaType)) {
+      list.unshift(childSchemaType);
+    }
+    return list;
+  })();
 
   return (
     <div
@@ -1189,7 +1366,7 @@ function NestedBlockCard({
         onClick={() => onToggleCollapse(key)}
         className="flex cursor-pointer items-center justify-between gap-2 px-2 py-1 select-none"
       >
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 items-center gap-2">
           {isCollapsed ? (
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-notion-secondary" />
           ) : (
@@ -1205,19 +1382,48 @@ function NestedBlockCard({
             schemaType={parentSchemaType}
             ranges={vocab?.properties[fieldKey]?.ranges}
           >
-            <span className="font-mono text-xs font-semibold text-notion-text">{fieldKey}</span>
-          </FieldHintTooltip>
-          {childSchemaType && (
-            <span className="rounded bg-notion-subtle px-1 py-px text-[9px] text-notion-secondary">
-              {isRepeat ? `$repeat → ${childSchemaType}` : childSchemaType}
+            <span className="truncate font-mono text-xs font-semibold text-notion-text">
+              {fieldKey}
             </span>
+          </FieldHintTooltip>
+          {!isRepeat && allowedNestedTypes.length >= 2 ? (
+            <NotionSelect
+              size="xs"
+              stopPropagation
+              value={childSchemaType ?? allowedNestedTypes[0]}
+              title="Выбрать тип вложенного блока (@type)"
+              className="max-w-[130px]"
+              buttonClassName="bg-notion-bg"
+              menuMinWidth={150}
+              options={allowedNestedTypes.map((t) => ({ value: t, label: t }))}
+              onChange={(nextType) => onUpdateMetaAtPath(path, { '@type': nextType })}
+            />
+          ) : (
+            childSchemaType && (
+              <span className="shrink-0 rounded bg-notion-subtle px-1 py-px text-[0.5625rem] text-notion-secondary">
+                {isRepeat ? `$repeat → ${childSchemaType}` : childSchemaType}
+              </span>
+            )
           )}
           {isCollapsed && (
-            <span className="truncate text-[11px] text-notion-secondary">{summaryText}</span>
+            <span className="truncate text-[0.6875rem] text-notion-secondary">{summaryText}</span>
           )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1" onClick={(e) => e.stopPropagation()}>
+          {linkCandidate && rawFieldKey && (
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateFieldAtPath(parentPath, rawFieldKey, { '@id': linkCandidate.atId })
+              }
+              title={`Заменить вложенный блок ссылкой по @id на ${linkCandidate.schemaType} (${linkCandidate.atId})`}
+              className="inline-flex h-5 shrink-0 items-center gap-1 rounded border border-notion-blue-border bg-notion-blue-bg px-1.5 text-[0.625rem] font-medium text-notion-blue transition hover:opacity-85"
+            >
+              <Link2 className="h-3 w-3" />
+              Связать
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onDeleteBlock(path)}
@@ -1236,72 +1442,92 @@ function NestedBlockCard({
             <div className="space-y-1.5">
               <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
                 <label className="block text-xs">
-                  <span className="mb-0.5 block text-[10px] text-notion-secondary">
+                  <span className="mb-0.5 block text-[0.625rem] text-notion-secondary">
                     Источник массива {repeatArrayInfo ? `(${repeatArrayInfo.count} эл.)` : ''}
                   </span>
                   {arrayVariables.length > 0 ? (
-                    <select
+                    <NotionSelect
+                      size="sm"
                       value={
                         arrayVariables.some((a) => a.key === repeatSrc) ? repeatSrc : '__custom__'
                       }
-                      onChange={(e) => {
-                        if (e.target.value !== '__custom__') {
-                          onUpdateMetaAtPath(path, { source: e.target.value });
+                      className="w-full"
+                      buttonClassName="bg-notion-bg font-mono text-[0.6875rem]"
+                      menuMinWidth={180}
+                      options={[
+                        ...arrayVariables.map((a) => ({
+                          value: a.key,
+                          label: `${a.key} (${a.count} эл.)`,
+                        })),
+                        ...(!arrayVariables.some((a) => a.key === repeatSrc)
+                          ? [{ value: '__custom__', label: repeatSrc || 'Вручную...' }]
+                          : []),
+                      ]}
+                      onChange={(nextVal) => {
+                        if (nextVal !== '__custom__') {
+                          onUpdateMetaAtPath(path, { source: nextVal });
                         }
                       }}
-                      className="w-full rounded border border-notion-border-strong bg-notion-bg px-1.5 py-0.5 font-mono text-[11px] text-notion-text"
-                    >
-                      {arrayVariables.map((a) => (
-                        <option key={a.key} value={a.key}>
-                          {a.key} ({a.count} эл.)
-                        </option>
-                      ))}
-                      {!arrayVariables.some((a) => a.key === repeatSrc) && (
-                        <option value="__custom__">{repeatSrc || 'Вручную...'}</option>
-                      )}
-                    </select>
+                    />
                   ) : (
                     <input
                       type="text"
                       value={repeatSrc}
                       onChange={(e) => onUpdateMetaAtPath(path, { source: e.target.value })}
-                      className="w-full rounded border border-notion-border-strong bg-notion-bg px-1.5 py-0.5 font-mono text-[11px] text-notion-text"
+                      className="h-6 w-full rounded-[5px] border border-notion-border-strong bg-notion-bg px-1.5 py-0 font-mono text-[0.6875rem] text-notion-text focus:border-notion-accent focus:outline-none"
                     />
                   )}
                 </label>
 
                 <label className="block text-xs">
-                  <span className="mb-0.5 block text-[10px] text-notion-secondary">Шаблон @type</span>
+                  <span className="mb-0.5 block text-[0.625rem] text-notion-secondary">Шаблон @type</span>
                   <input
                     type="text"
                     value={childSchemaType ?? ''}
                     onChange={(e) => onUpdateMetaAtPath(path, { '@type': e.target.value })}
-                    className="w-full rounded border border-notion-border-strong bg-notion-bg px-1.5 py-0.5 font-mono text-[11px] text-notion-text"
+                    className="h-6 w-full rounded-[5px] border border-notion-border-strong bg-notion-bg px-1.5 py-0 font-mono text-[0.6875rem] text-notion-text focus:border-notion-accent focus:outline-none"
                   />
                 </label>
 
                 <label className="block text-xs">
-                  <span className="mb-0.5 block text-[10px] text-notion-secondary">Битый элемент</span>
-                  <select
+                  <span className="mb-0.5 block text-[0.625rem] text-notion-secondary">Битый элемент</span>
+                  <NotionSelect
+                    size="sm"
                     value={repeatOnInvalid}
-                    onChange={(e) =>
+                    className="w-full"
+                    buttonClassName="bg-notion-bg text-[0.6875rem]"
+                    menuMinWidth={170}
+                    align="right"
+                    options={[
+                      { value: 'skip_warn', label: 'skip_warn (пропустить)' },
+                      { value: 'fail', label: 'fail (блокировать)' },
+                    ]}
+                    onChange={(nextVal) =>
                       onUpdateMetaAtPath(path, {
-                        onInvalid: e.target.value as 'skip_warn' | 'fail',
+                        onInvalid: nextVal as 'skip_warn' | 'fail',
                       })
                     }
-                    className="w-full rounded border border-notion-border-strong bg-notion-bg px-1.5 py-0.5 text-[11px] text-notion-text"
-                  >
-                    <option value="skip_warn">skip_warn (пропустить)</option>
-                    <option value="fail">fail (блокировать)</option>
-                  </select>
+                  />
                 </label>
               </div>
+
+              {repeatSrc.trim() !== '' && !repeatArrayInfo && (
+                <div className="rounded border border-notion-amber-border bg-notion-amber-bg px-2 py-1.5 text-[0.65625rem] leading-snug text-notion-amber">
+                  Список <code className="font-mono font-semibold">{repeatSrc}</code> не найден в
+                  «Переменных». Добавьте массив объектов с этим ключом во вкладке{' '}
+                  <strong>Переменные → JSON</strong> (пример есть в{' '}
+                  <strong>Справка → Настройки и синтаксис</strong>).
+                </div>
+              )}
 
               <BlockContent
                 layerKey={layerKey}
                 rootNode={rootNode}
                 rootSchemaType={rootSchemaType}
-                path={path}
+                path={{
+                  nodeId: path.nodeId,
+                  segments: [...path.segments, { kind: 'repeat_template' }],
+                }}
                 schemaType={childSchemaType}
                 fieldsMap={repeatTpl}
                 repeatSource={repeatSrc || repeatSource}
@@ -1312,6 +1538,7 @@ function NestedBlockCard({
                 allEntities={allEntities}
                 availableVariables={availableVariables}
                 arrayVariables={arrayVariables}
+                siteMode={siteMode}
                 discovery={discovery}
                 compiledJsonLd={compiledJsonLd}
                 onToggleCollapse={onToggleCollapse}
@@ -1340,6 +1567,7 @@ function NestedBlockCard({
               allEntities={allEntities}
               availableVariables={availableVariables}
               arrayVariables={arrayVariables}
+              siteMode={siteMode}
               discovery={discovery}
               compiledJsonLd={compiledJsonLd}
               onToggleCollapse={onToggleCollapse}
@@ -1368,6 +1596,7 @@ export function PropertyInspector({
   allEntities,
   availableVariables,
   arrayVariables,
+  siteMode = 'cms',
   discovery,
   compiledJsonLd,
   onSelectPath,
@@ -1447,23 +1676,24 @@ export function PropertyInspector({
   };
 
   return (
-    <div ref={containerRef} className="h-full overflow-y-auto bg-notion-bg">
+    <OverlayScrollArea
+      viewportRef={containerRef}
+      className="h-full bg-notion-bg"
+      contentClassName="@container"
+    >
       <div className="mx-auto max-w-4xl space-y-4 px-4 py-4 xl:px-6">
       {/* Root Element Header (Notion Page Header) */}
       <section className="space-y-2 border-b border-notion-border pb-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded bg-notion-purple-bg px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase text-notion-purple">
-              {layerKey}
-            </span>
             <h2 className="text-lg font-semibold tracking-tight text-notion-text">{rootLabel}</h2>
             {rootNode['@id'] && (
-              <span className="rounded bg-notion-subtle px-1.5 py-0.5 font-mono text-[10.5px] text-notion-secondary">
+              <span className="rounded bg-notion-subtle px-1.5 py-0.5 font-mono text-[0.65625rem] text-notion-secondary">
                 {rootNode['@id']}
               </span>
             )}
             {rootNode.disabled && (
-              <span className="rounded bg-notion-red-bg px-1.5 py-0.5 text-[10.5px] font-medium text-notion-red">
+              <span className="rounded bg-notion-red-bg px-1.5 py-0.5 text-[0.65625rem] font-medium text-notion-red">
                 Отключён
               </span>
             )}
@@ -1474,7 +1704,7 @@ export function PropertyInspector({
               <button
                 type="button"
                 onClick={toggleCollapseAll}
-                className="inline-flex items-center gap-1 rounded border border-notion-border-strong bg-notion-subtle px-2 py-0.5 text-[11px] text-notion-secondary hover:bg-notion-active"
+                className="inline-flex h-6 items-center gap-1 rounded border border-notion-border-strong bg-notion-subtle px-2 text-[0.6875rem] text-notion-secondary hover:bg-notion-active"
               >
                 {allCollapsed ? (
                   <>
@@ -1493,7 +1723,7 @@ export function PropertyInspector({
             <button
               type="button"
               onClick={() => setShowAdvancedMeta((v) => !v)}
-              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-notion-secondary hover:bg-notion-hover hover:text-notion-text"
+              className="inline-flex h-6 items-center gap-1 rounded px-2 text-[0.6875rem] text-notion-secondary hover:bg-notion-hover hover:text-notion-text"
             >
               <Settings2 className="h-3 w-3" />
               Настройки
@@ -1511,21 +1741,20 @@ export function PropertyInspector({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <label className="block text-xs">
                 <span className="mb-1 block text-notion-secondary">@type</span>
-                <select
+                <NotionSelect
+                  size="md"
                   value={ownType ?? ''}
-                  onChange={(e) => onUpdateMetaAtPath(rootPath, { '@type': e.target.value })}
-                  className="w-full rounded border border-notion-border-strong bg-notion-subtle px-2 py-1.5 text-xs text-notion-text"
-                >
-                  <option value="">(Наследовать от родителя)</option>
-                  {MVP_SCHEMA_TYPES.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                  {ownType && !MVP_SCHEMA_TYPES.includes(ownType as never) && (
-                    <option value={ownType}>{ownType}</option>
-                  )}
-                </select>
+                  className="w-full"
+                  menuMinWidth={200}
+                  options={[
+                    { value: '', label: '(Наследовать от родителя)' },
+                    ...MVP_SCHEMA_TYPES.map((t) => ({ value: t, label: t })),
+                    ...(ownType && !MVP_SCHEMA_TYPES.includes(ownType as never)
+                      ? [{ value: ownType, label: ownType }]
+                      : []),
+                  ]}
+                  onChange={(nextType) => onUpdateMetaAtPath(rootPath, { '@type': nextType })}
+                />
               </label>
 
               <label
@@ -1538,7 +1767,7 @@ export function PropertyInspector({
                   value={rootNode['@id'] ?? ''}
                   placeholder="{{page.url}}#entity"
                   onChange={(e) => onUpdateMetaAtPath(rootPath, { '@id': e.target.value })}
-                  className="w-full rounded border border-notion-border-strong bg-notion-subtle px-2 py-1.5 font-mono text-xs text-notion-text"
+                  className="h-7 w-full rounded border border-notion-border-strong bg-notion-subtle px-2 py-0 font-mono text-xs text-notion-text"
                 />
               </label>
 
@@ -1552,7 +1781,7 @@ export function PropertyInspector({
                   value={rootNode.$if ?? ''}
                   placeholder="acf.faq_items"
                   onChange={(e) => onUpdateMetaAtPath(rootPath, { $if: e.target.value })}
-                  className="w-full rounded border border-notion-border-strong bg-notion-subtle px-2 py-1.5 font-mono text-xs text-notion-text"
+                  className="h-7 w-full rounded border border-notion-border-strong bg-notion-subtle px-2 py-0 font-mono text-xs text-notion-text"
                 />
               </label>
             </div>
@@ -1586,6 +1815,7 @@ export function PropertyInspector({
         allEntities={allEntities}
         availableVariables={availableVariables}
         arrayVariables={arrayVariables}
+        siteMode={siteMode}
         discovery={discovery}
         compiledJsonLd={compiledJsonLd}
         onToggleCollapse={toggleCollapseKey}
@@ -1598,6 +1828,6 @@ export function PropertyInspector({
         onJumpToIdRef={onJumpToIdRef}
       />
       </div>
-    </div>
+    </OverlayScrollArea>
   );
 }

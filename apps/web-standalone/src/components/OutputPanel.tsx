@@ -1,14 +1,18 @@
 import Editor from '@monaco-editor/react';
 import {
   AlertTriangle,
+  Braces,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   PanelRightClose,
   PanelRightOpen,
   Plus,
   ShieldAlert,
 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { CompileOutcome, Diagnostic } from '../domain/types';
+import { OverlayScrollArea } from './OverlayScrollArea';
 
 export type PreviewTab = 'jsonld' | 'script' | 'releases';
 
@@ -18,6 +22,11 @@ interface OutputPanelProps {
   collapsed: boolean;
   activeTab?: PreviewTab;
   monacoTheme?: 'vs' | 'vs-dark';
+  codeFontSize?: number;
+  width?: number;
+  gateHeight?: number;
+  onStartDragGate?: (event: ReactPointerEvent) => void;
+  onResetGateHeight?: () => void;
   onChangeTab?: (tab: PreviewTab) => void;
   releasesPanel?: ReactNode;
   activeLkgVersion?: number | null;
@@ -25,6 +34,12 @@ interface OutputPanelProps {
   onSelectDiagnostic: (diag: Diagnostic) => void;
   onQuickAddField: (diag: Diagnostic) => void;
 }
+
+const LAYER_LABELS: Record<Diagnostic['layer'], string> = {
+  schema_core: 'Schema.org',
+  rich_results: 'Rich Results',
+  security_sanity: 'Безопасность',
+};
 
 function DiagnosticItem({
   diag,
@@ -53,15 +68,15 @@ function DiagnosticItem({
         onClick={() => onSelect(diag)}
         className="w-full text-left"
       >
-        <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
-          <span className="font-semibold">{diag.code}</span>
-          <span className="rounded bg-notion-elevated px-1.5 py-0.5 text-[10px] uppercase">
-            {diag.layer}
+        <div className="flex items-start justify-between gap-2 font-mono text-[0.6875rem]">
+          <span className="min-w-0 break-words font-semibold">{diag.code}</span>
+          <span className="shrink-0 whitespace-nowrap rounded bg-notion-elevated px-1.5 py-0.5 text-[0.625rem]">
+            {LAYER_LABELS[diag.layer]}
           </span>
         </div>
         <p className="mt-1 text-notion-text">{diag.message}</p>
         {(diag.node_id || diag.field) && (
-          <p className="mt-0.5 truncate font-mono text-[10px] text-notion-secondary">
+          <p className="mt-0.5 truncate font-mono text-[0.625rem] text-notion-secondary">
             {diag.node_id ?? ''} {diag.field ? `· ${diag.field}` : ''}
           </p>
         )}
@@ -75,7 +90,7 @@ function DiagnosticItem({
               e.stopPropagation();
               onQuickAdd(diag);
             }}
-            className="inline-flex items-center gap-1 rounded bg-notion-elevated px-2 py-0.5 text-[11px] font-medium text-notion-purple ring-1 ring-notion-purple-border hover:bg-notion-purple-bg"
+            className="inline-flex items-center gap-1 rounded bg-notion-elevated px-2 py-0.5 text-[0.6875rem] font-medium text-notion-purple ring-1 ring-notion-purple-border hover:bg-notion-purple-bg"
           >
             <Plus className="h-3 w-3" /> Добавить {diag.field}
           </button>
@@ -91,6 +106,11 @@ export function OutputPanel({
   collapsed,
   activeTab,
   monacoTheme = 'vs-dark',
+  codeFontSize = 12,
+  width,
+  gateHeight,
+  onStartDragGate,
+  onResetGateHeight,
   onChangeTab,
   releasesPanel,
   activeLkgVersion,
@@ -99,6 +119,7 @@ export function OutputPanel({
   onQuickAddField,
 }: OutputPanelProps) {
   const [internalTab, setInternalTab] = useState<PreviewTab>('jsonld');
+  const [gateCollapsed, setGateCollapsed] = useState(false);
   const previewTab = activeTab ?? internalTab;
   const setPreviewTab = (tab: PreviewTab) => {
     setInternalTab(tab);
@@ -106,22 +127,26 @@ export function OutputPanel({
   };
 
   if (collapsed) {
-    const statusDot =
-      compileError || compileOutcome?.status === 'blocked'
-        ? 'bg-notion-red'
-        : compileOutcome?.gate_status === 'warning'
-          ? 'bg-notion-amber'
-          : 'bg-notion-green';
+    const diagnostics = compileOutcome?.diagnostics ?? [];
+    const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
+    const warningCount = diagnostics.filter((d) => d.severity === 'warning').length;
+    const isError = Boolean(compileError) || compileOutcome?.status === 'blocked';
+    const isWarning = !isError && compileOutcome?.gate_status === 'warning';
 
-    const statusLabel =
-      compileError || compileOutcome?.status === 'blocked'
-        ? 'ERR'
-        : compileOutcome?.gate_status === 'warning'
-          ? 'WARN'
-          : 'PASS';
+    const statusTitle = isError
+      ? 'Есть ошибки — развернуть панель'
+      : isWarning
+        ? 'Есть рекомендации — развернуть панель'
+        : 'Ошибок нет — развернуть панель';
+
+    const statusClasses = isError
+      ? 'bg-notion-red-bg text-notion-red'
+      : isWarning
+        ? 'bg-notion-amber-bg text-notion-amber'
+        : 'bg-notion-green-bg text-notion-green';
 
     return (
-      <aside className="flex w-11 shrink-0 flex-col items-center border-l border-notion-border bg-notion-elevated py-2.5 gap-3">
+      <aside className="flex w-11 shrink-0 flex-col items-center gap-2 border-l border-notion-border bg-notion-elevated py-2.5">
         <button
           type="button"
           onClick={onToggleCollapse}
@@ -131,10 +156,42 @@ export function OutputPanel({
         >
           <PanelRightOpen className="h-4 w-4" />
         </button>
-        <span className={`h-2.5 w-2.5 rounded-full ${statusDot}`} />
-        <span className="text-[10px] font-mono font-semibold tracking-wider text-notion-secondary [writing-mode:vertical-rl]">
-          {statusLabel} · JSON-LD
-        </span>
+        <div className="h-px w-6 bg-notion-border" />
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          title={statusTitle}
+          aria-label={statusTitle}
+          className={`flex w-8 flex-col items-center gap-1 rounded-md py-1.5 transition hover:opacity-85 ${statusClasses}`}
+        >
+          {isError ? (
+            <>
+              <ShieldAlert className="h-3.5 w-3.5" />
+              <span className="font-mono text-[0.625rem] font-semibold leading-none">
+                {compileError ? '!' : errorCount}
+              </span>
+            </>
+          ) : isWarning ? (
+            <>
+              <AlertTriangle className="h-3.5 w-3.5" />
+              <span className="font-mono text-[0.625rem] font-semibold leading-none">
+                {warningCount}
+              </span>
+            </>
+          ) : (
+            <CheckCircle2 className="h-3.5 w-3.5" />
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          title="Открыть JSON-LD"
+          aria-label="Открыть JSON-LD"
+          className="flex w-8 flex-col items-center gap-0.5 rounded-md py-1.5 text-notion-secondary transition hover:bg-notion-hover hover:text-notion-text"
+        >
+          <Braces className="h-3.5 w-3.5" />
+          <span className="text-[0.5625rem] font-medium leading-none">JSON</span>
+        </button>
       </aside>
     );
   }
@@ -158,14 +215,17 @@ export function OutputPanel({
     }
 
     if (compileOutcome.status === 'blocked') {
+      const blockingErrorsCount = compileOutcome.diagnostics.filter(
+        (d) => d.severity === 'error',
+      ).length;
       return (
         <div className="flex items-center justify-between gap-2 border-b border-notion-red-border bg-notion-red-bg px-3 py-2 text-xs text-notion-red">
-          <span className="flex items-center gap-2 font-medium">
+          <span className="flex min-w-0 items-center gap-2 whitespace-nowrap font-medium">
             <ShieldAlert className="h-4 w-4 shrink-0 text-notion-red" />
-            BLOCKED — LKG сохранён
+            <span className="truncate">Релиз заблокирован</span>
           </span>
-          <span className="rounded bg-notion-red-bg px-1.5 py-0.5 font-mono text-[10px]">
-            {compileOutcome.diagnostics.length} issues
+          <span className="shrink-0 whitespace-nowrap rounded bg-notion-elevated/60 px-1.5 py-0.5 font-mono text-[0.625rem]">
+            {blockingErrorsCount} ошиб.
           </span>
         </div>
       );
@@ -176,10 +236,7 @@ export function OutputPanel({
         <div className="flex items-center justify-between gap-2 border-b border-notion-amber-border bg-notion-amber-bg px-3 py-2 text-xs text-notion-amber">
           <span className="flex items-center gap-2 font-medium">
             <AlertTriangle className="h-4 w-4 shrink-0 text-notion-amber" />
-            WARNING — сборка разрешена
-          </span>
-          <span className="font-mono text-[10px] text-notion-amber">
-            sha256:{compileOutcome.sha256.slice(0, 10)}
+            Есть рекомендации
           </span>
         </div>
       );
@@ -189,10 +246,7 @@ export function OutputPanel({
       <div className="flex items-center justify-between gap-2 border-b border-notion-green-border bg-notion-green-bg px-3 py-2 text-xs text-notion-green">
         <span className="flex items-center gap-2 font-medium">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-notion-green" />
-          PASS — Gate пройден
-        </span>
-        <span className="font-mono text-[10px] text-notion-green">
-          sha256:{compileOutcome.sha256.slice(0, 10)}
+          Ошибок нет
         </span>
       </div>
     );
@@ -205,12 +259,17 @@ export function OutputPanel({
   const scriptText =
     compileOutcome?.status === 'emitted'
       ? compileOutcome.script
-      : '<!-- Экспорт <script> заблокирован до исправления Error в Pre-publish Gate -->';
+      : '<!-- Экспорт <script> заблокирован до исправления ошибок валидации -->';
 
   const diagnostics = compileOutcome?.diagnostics ?? [];
 
   return (
-    <aside className="flex w-[320px] shrink-0 flex-col border-l border-notion-border bg-notion-elevated xl:w-[380px] 2xl:w-[420px]">
+    <aside
+      style={width ? { width } : undefined}
+      className={`flex h-full shrink-0 flex-col border-l border-notion-border bg-notion-elevated ${
+        width ? '' : 'w-[320px] xl:w-[380px] 2xl:w-[420px]'
+      }`}
+    >
       {gateBanner()}
 
       <div className="flex items-center justify-between border-b border-notion-border px-3 py-1.5">
@@ -218,37 +277,37 @@ export function OutputPanel({
           <button
             type="button"
             onClick={() => setPreviewTab('jsonld')}
-            className={`rounded px-2.5 py-1 text-xs font-medium ${
+            className={`whitespace-nowrap rounded px-2 py-1 text-xs font-medium ${
               previewTab === 'jsonld'
                 ? 'bg-notion-subtle text-notion-text'
                 : 'text-notion-secondary hover:text-notion-text'
             }`}
           >
-            Compiled JSON-LD
+            JSON-LD
           </button>
           <button
             type="button"
             onClick={() => setPreviewTab('script')}
-            className={`rounded px-2.5 py-1 text-xs font-medium ${
+            className={`whitespace-nowrap rounded px-2 py-1 text-xs font-medium ${
               previewTab === 'script'
                 ? 'bg-notion-subtle text-notion-text'
                 : 'text-notion-secondary hover:text-notion-text'
             }`}
           >
-            {'Escaped <script>'}
+            {'<script>'}
           </button>
           <button
             type="button"
             onClick={() => setPreviewTab('releases')}
-            className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium ${
+            className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-xs font-medium ${
               previewTab === 'releases'
                 ? 'bg-notion-subtle text-notion-text'
                 : 'text-notion-secondary hover:text-notion-text'
             }`}
           >
-            Релизы & LKG
+            Релизы
             {activeLkgVersion !== null && activeLkgVersion !== undefined && (
-              <span className="rounded bg-notion-green-bg px-1 py-px font-mono text-[9px] text-notion-green">
+              <span className="rounded bg-notion-green-bg px-1 py-px font-mono text-[0.5625rem] text-notion-green">
                 v{activeLkgVersion}
               </span>
             )}
@@ -278,7 +337,7 @@ export function OutputPanel({
             options={{
               readOnly: true,
               minimap: { enabled: false },
-              fontSize: 12,
+              fontSize: codeFontSize,
               lineNumbers: 'on',
               scrollBeyondLastLine: false,
               automaticLayout: true,
@@ -288,25 +347,65 @@ export function OutputPanel({
         )}
       </div>
 
-      <div className="max-h-56 overflow-y-auto border-t border-notion-border p-3">
-        <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-notion-secondary">
-          Pre-publish Gate ({diagnostics.length})
-        </h3>
-        {diagnostics.length === 0 ? (
-          <p className="text-xs text-notion-muted">Ошибок и предупреждений нет.</p>
-        ) : (
-          <ul className="space-y-2">
-            {diagnostics.map((d, idx) => (
-              <DiagnosticItem
-                key={`${d.code}-${idx}`}
-                diag={d}
-                onSelect={onSelectDiagnostic}
-                onQuickAdd={onQuickAddField}
-              />
-            ))}
-          </ul>
-        )}
-      </div>
+      {onStartDragGate && !gateCollapsed && (
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Изменить высоту Pre-publish Gate"
+          title="Потяните, чтобы изменить высоту Pre-publish Gate (двойной клик — сброс)"
+          onPointerDown={onStartDragGate}
+          onDoubleClick={onResetGateHeight}
+          className="h-1.5 shrink-0 cursor-row-resize border-t border-notion-border bg-transparent transition-colors hover:bg-notion-accent/40 active:bg-notion-accent/60"
+        />
+      )}
+
+      {gateCollapsed ? (
+        <div className="shrink-0 border-t border-notion-border px-3 py-2">
+          <button
+            type="button"
+            onClick={() => setGateCollapsed(false)}
+            aria-expanded={false}
+            className="flex w-full items-center justify-between gap-2 text-left text-[0.6875rem] font-semibold uppercase tracking-wider text-notion-secondary hover:text-notion-text"
+          >
+            <span className="flex items-center gap-1.5">
+              <ChevronRight className="h-3.5 w-3.5" />
+              Проверка ({diagnostics.length})
+            </span>
+          </button>
+        </div>
+      ) : (
+        <OverlayScrollArea
+          style={gateHeight ? { height: gateHeight } : undefined}
+          className={`shrink-0 ${gateHeight ? '' : 'max-h-56 border-t border-notion-border'}`}
+          contentClassName="p-3"
+        >
+          <button
+            type="button"
+            onClick={() => setGateCollapsed(true)}
+            aria-expanded={true}
+            className="mb-2 flex w-full items-center justify-between gap-2 text-left text-[0.6875rem] font-semibold uppercase tracking-wider text-notion-secondary hover:text-notion-text"
+          >
+            <span className="flex items-center gap-1.5">
+              <ChevronDown className="h-3.5 w-3.5" />
+              Проверка ({diagnostics.length})
+            </span>
+          </button>
+          {diagnostics.length === 0 ? (
+            <p className="text-xs text-notion-muted">Ошибок и предупреждений нет.</p>
+          ) : (
+            <ul className="space-y-2">
+              {diagnostics.map((d, idx) => (
+                <DiagnosticItem
+                  key={`${d.code}-${idx}`}
+                  diag={d}
+                  onSelect={onSelectDiagnostic}
+                  onQuickAdd={onQuickAddField}
+                />
+              ))}
+            </ul>
+          )}
+        </OverlayScrollArea>
+      )}
     </aside>
   );
 }

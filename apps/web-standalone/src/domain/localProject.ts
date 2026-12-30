@@ -18,6 +18,18 @@ export interface SnapshotDiff {
   lines: DiffLine[];
 }
 
+export interface SnapshotWorkspaceState {
+  allowed_host: string;
+  page_url: string;
+  globalDoc: GraphDocument;
+  templates: TemplateEntry[];
+  activeTemplateId: string;
+  overrideDoc: GraphDocument;
+  variables: Record<string, unknown>;
+  isPaginated: boolean;
+  previousPrice: number | null;
+}
+
 export interface LocalSnapshotRecord {
   id: string;
   version: number;
@@ -27,12 +39,16 @@ export interface LocalSnapshotRecord {
   gate_status: GateStatus;
   gate_report: Diagnostic[];
   created_at: string;
+  workspace?: SnapshotWorkspaceState;
 }
+
+export type SiteMode = 'static' | 'cms';
 
 export interface LocalProjectRecord {
   id: string;
   name: string;
   allowed_host: string;
+  siteMode: SiteMode;
   page_url: string;
   globalDoc: GraphDocument;
   templates: TemplateEntry[];
@@ -62,11 +78,13 @@ export function generateLocalId(prefix: string): string {
 export function createLocalProjectFromBlueprint(input: {
   name: string;
   allowedHost: string;
+  siteMode?: SiteMode;
   blueprint: BlueprintPreset | null;
 }): LocalProjectRecord {
   const now = new Date().toISOString();
   const targetHost = input.allowedHost.trim() || 'example.com';
   const bp = input.blueprint;
+  const siteMode: SiteMode = input.siteMode ?? (bp ? 'cms' : 'static');
 
   const globalDoc: GraphDocument = bp
     ? replaceHostDeep(bp.global, bp.baseHost, targetHost)
@@ -79,15 +97,15 @@ export function createLocalProjectFromBlueprint(input: {
           {
             id: `tpl_${bp.id}`,
             name: bp.name,
-            matchRule: 'post_type = page',
+            matchRule: siteMode === 'static' ? '/' : 'post_type = page',
             doc: bp.template,
           },
         ]
     : [
         {
           id: generateLocalId('tpl'),
-          name: 'Основной шаблон',
-          matchRule: 'post_type = page',
+          name: siteMode === 'static' ? 'Главная страница' : 'Основной шаблон',
+          matchRule: siteMode === 'static' ? '/' : 'post_type = page',
           doc: { ir_version: 1, nodes: [] },
         },
       ];
@@ -105,10 +123,24 @@ export function createLocalProjectFromBlueprint(input: {
         ...replaceHostDeep(bp.variables, bp.baseHost, targetHost),
         'site.url': `https://${targetHost}`,
       }
-    : {
-        'site.url': `https://${targetHost}`,
-        'page.url': '/',
-      };
+    : siteMode === 'static'
+      ? {
+          'site.url': '',
+          'page.url': '',
+          'global.brand_name': '',
+          'global.phone': '',
+          'global.email': '',
+        }
+      : {
+          'site.url': '',
+          'page.url': '',
+          'global.brand_name': '',
+          'global.phone': '',
+          'global.email': '',
+          'wp.post_title': '',
+          'wp.post_excerpt': '',
+          'wp.featured_image': '',
+        };
 
   const pageUrl =
     typeof variables['page.url'] === 'string' && variables['page.url'].trim()
@@ -119,6 +151,7 @@ export function createLocalProjectFromBlueprint(input: {
     id: generateLocalId('proj'),
     name: input.name.trim() || (bp ? bp.name : 'Новый проект'),
     allowed_host: targetHost,
+    siteMode,
     page_url: pageUrl,
     globalDoc,
     templates,
@@ -143,6 +176,7 @@ export function serializeProjectFile(project: LocalProjectRecord): string {
       id: project.id,
       name: project.name,
       allowed_host: project.allowed_host,
+      siteMode: project.siteMode ?? 'cms',
       page_url: project.page_url,
       globalDoc: project.globalDoc,
       templates: project.templates,
@@ -223,6 +257,7 @@ export function parseProjectFile(rawJson: string): {
         typeof p.allowed_host === 'string' && p.allowed_host.trim()
           ? p.allowed_host.trim()
           : 'example.com',
+      siteMode: p.siteMode === 'static' || p.siteMode === 'cms' ? p.siteMode : 'cms',
       page_url: typeof p.page_url === 'string' && p.page_url.trim() ? p.page_url.trim() : '/',
       globalDoc: p.globalDoc,
       templates: p.templates,

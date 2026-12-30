@@ -5,10 +5,16 @@ import type { GraphDocument } from '../domain/types';
 interface JsonDslEditorProps {
   doc: GraphDocument;
   monacoTheme?: 'vs' | 'vs-dark';
+  codeFontSize?: number;
   onReplaceDoc: (next: GraphDocument) => void;
 }
 
-export function JsonDslEditor({ doc, monacoTheme = 'vs-dark', onReplaceDoc }: JsonDslEditorProps) {
+export function JsonDslEditor({
+  doc,
+  monacoTheme = 'vs-dark',
+  codeFontSize = 12,
+  onReplaceDoc,
+}: JsonDslEditorProps) {
   const [draft, setDraft] = useState(() => JSON.stringify(doc, null, 2));
   const [parseError, setParseError] = useState<string | null>(null);
 
@@ -62,7 +68,7 @@ export function JsonDslEditor({ doc, monacoTheme = 'vs-dark', onReplaceDoc }: Js
           onChange={handleChange}
           options={{
             minimap: { enabled: false },
-            fontSize: 12,
+            fontSize: codeFontSize,
             lineNumbers: 'on',
             scrollBeyondLastLine: false,
             automaticLayout: true,

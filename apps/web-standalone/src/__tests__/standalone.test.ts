@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildLayerBlockTree,
+  updateBlockMeta,
+  updateBlockScalarField,
+} from '../domain/blockTree';
+import { importJsonLdToNodes } from '../domain/importJsonLd';
+import {
   computeLineDiff,
   createLocalProjectFromBlueprint,
   MARKER_END,
@@ -9,6 +15,12 @@ import {
   upsertMarkedScriptBlock,
 } from '../domain/localProject';
 import { BLUEPRINT_PRESETS } from '../domain/presets';
+import {
+  deleteVariableKey,
+  parseVariablesModel,
+  setVariableValue,
+} from '../domain/variablesModel';
+import { extractVariableKeys, validateFieldValue } from '../domain/vocabHelpers';
 import { signWebhookHmacSha256 } from '../engine/wpDirectPush';
 
 describe('Standalone Local-First Domain & Direct WP Push', () => {
@@ -84,5 +96,268 @@ describe('Standalone Local-First Domain & Direct WP Push', () => {
       '{"event":"snapshot.upsert"}',
     );
     expect(sigDiff).not.toBe(sig);
+  });
+
+  it('creates static-mode projects with page rule and round-trips siteMode in .schemaops.json', () => {
+    const staticProject = createLocalProjectFromBlueprint({
+      name: 'Landing Site',
+      allowedHost: 'landing.example',
+      siteMode: 'static',
+      blueprint: null,
+    });
+    expect(staticProject.siteMode).toBe('static');
+    expect(staticProject.templates[0].matchRule).toBe('/');
+    expect(staticProject.templates[0].name).toBe('Главная страница');
+
+    const json = serializeProjectFile(staticProject);
+    const parsed = parseProjectFile(json);
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.project?.siteMode).toBe('static');
+    expect(staticProject.variables).toEqual({
+      'site.url': '',
+      'page.url': '',
+      'global.brand_name': '',
+      'global.phone': '',
+      'global.email': '',
+    });
+    expect(
+      Object.keys(staticProject.variables).some(
+        (k) => k.startsWith('wp.') || k.startsWith('wc.') || k.startsWith('acf.'),
+      ),
+    ).toBe(false);
+  });
+
+  it('validateFieldValue flags mismatched URL, email, currency, numeric, and date values', () => {
+    expect(validateFieldValue('url', 'Agency Commerce')).toBe(
+      'Ожидается корректный URL (https://...)',
+    );
+    expect(validateFieldValue('url', 'https://shop.example.com/')).toBeNull();
+    expect(validateFieldValue('url', '')).toBeNull();
+    expect(validateFieldValue('email', 'not-an-email')).toBe(
+      'Ожидается корректный email (name@domain.com)',
+    );
+    expect(validateFieldValue('email', 'team@shop.example')).toBeNull();
+    expect(validateFieldValue('telephone', 'Agency Commerce')).toBe(
+      'Ожидается номер телефона (например, +380...)',
+    );
+    expect(validateFieldValue('telephone', '+380 50 123-45-67')).toBeNull();
+    expect(validateFieldValue('priceCurrency', 'usd')).toBe(
+      'Ожидается код валюты ISO 4217 (USD, EUR, UAH)',
+    );
+    expect(validateFieldValue('priceCurrency', 'USD')).toBeNull();
+    expect(validateFieldValue('price', 'free')).toBe('Ожидается числовое значение');
+    expect(validateFieldValue('price', '199.90')).toBeNull();
+    expect(validateFieldValue('datePublished', '30.12.2026')).toBe(
+      'Ожидается дата в формате YYYY-MM-DD',
+    );
+    expect(validateFieldValue('datePublished', '2026-12-30')).toBeNull();
+  });
+
+  it('parses, updates, and deletes scalar and nested variables while preserving arrays', () => {
+    const initial = JSON.stringify({
+      'site.url': 'https://example.com',
+      global: {
+        brand_name: 'Acme',
+        phone: '',
+      },
+      acf: {
+        faq_items: [{ question: 'Q1', answer: 'A1' }],
+      },
+    });
+
+    const parsed = parseVariablesModel(initial);
+    expect(parsed.parseError).toBeNull();
+    expect(parsed.scalars.map((s) => s.key)).toEqual([
+      'site.url',
+      'global.brand_name',
+      'global.phone',
+    ]);
+    expect(parsed.arrays).toEqual([{ key: 'acf.faq_items', count: 1 }]);
+    expect(parsed.scalars.find((s) => s.key === 'site.url')?.label).toBe('Адрес сайта');
+
+    const updated = setVariableValue(initial, 'global.phone', '+380501234567');
+    expect(parseVariablesModel(updated).scalars.find((s) => s.key === 'global.phone')?.value).toBe(
+      '+380501234567',
+    );
+    expect(parseVariablesModel(updated).arrays).toEqual([{ key: 'acf.faq_items', count: 1 }]);
+
+    const added = setVariableValue(updated, 'global.email', 'hi@example.com');
+    expect(parseVariablesModel(added).scalars.find((s) => s.key === 'global.email')?.value).toBe(
+      'hi@example.com',
+    );
+
+    const flatUpdated = setVariableValue(added, 'site.url', 'https://new.example');
+    expect(JSON.parse(flatUpdated)['site.url']).toBe('https://new.example');
+
+    const deleted = deleteVariableKey(flatUpdated, 'global.phone');
+    expect(
+      parseVariablesModel(deleted).scalars.find((s) => s.key === 'global.phone'),
+    ).toBeUndefined();
+    expect(parseVariablesModel(deleted).arrays).toEqual([{ key: 'acf.faq_items', count: 1 }]);
+
+    expect(parseVariablesModel('not-json').parseError).toBeTruthy();
+    expect(parseVariablesModel('[]').parseError).toBeTruthy();
+  });
+
+  it('round-trips snapshot workspace state for full rollback and diffs between snapshot versions', () => {
+    const project = createLocalProjectFromBlueprint({
+      name: 'Rollback Shop',
+      allowedHost: 'rollback.example',
+      blueprint: BLUEPRINT_PRESETS[0],
+    });
+    const ws1 = {
+      allowed_host: project.allowed_host,
+      page_url: project.page_url,
+      globalDoc: project.globalDoc,
+      templates: project.templates,
+      activeTemplateId: project.activeTemplateId,
+      overrideDoc: project.overrideDoc,
+      variables: { 'site.url': 'https://rollback.example', 'global.brand_name': 'V1 Brand' },
+      isPaginated: false,
+      previousPrice: null,
+    };
+    project.snapshots = [
+      {
+        id: 'snap_2',
+        version: 2,
+        compiled_jsonld: { '@type': 'Organization', name: 'V2 Brand' },
+        rendered_script: '<script></script>',
+        sha256: 'bbb',
+        gate_status: 'pass',
+        gate_report: [],
+        created_at: new Date().toISOString(),
+        workspace: {
+          ...ws1,
+          variables: { 'site.url': 'https://rollback.example', 'global.brand_name': 'V2 Brand' },
+        },
+      },
+      {
+        id: 'snap_1',
+        version: 1,
+        compiled_jsonld: { '@type': 'Organization', name: 'V1 Brand' },
+        rendered_script: '<script></script>',
+        sha256: 'aaa',
+        gate_status: 'pass',
+        gate_report: [],
+        created_at: new Date().toISOString(),
+        workspace: ws1,
+      },
+    ];
+    project.activeLkgSnapshotId = 'snap_2';
+
+    const parsed = parseProjectFile(serializeProjectFile(project));
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.project?.snapshots[1].workspace?.variables['global.brand_name']).toBe(
+      'V1 Brand',
+    );
+    const diffLines = computeLineDiff(
+      JSON.stringify(project.snapshots[1].compiled_jsonld, null, 2),
+      JSON.stringify(project.snapshots[0].compiled_jsonld, null, 2),
+    );
+    expect(diffLines.some((l) => l.kind === 'removed' && l.text.includes('V1 Brand'))).toBe(true);
+    expect(diffLines.some((l) => l.kind === 'added' && l.text.includes('V2 Brand'))).toBe(true);
+  });
+
+  it('auto-generates @id for imported JSON-LD nodes, omits bare nested keys, and matches diagnostics by @type', () => {
+    const imported = importJsonLdToNodes(
+      '<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Test"}</script>',
+    );
+    expect(imported.error).toBeUndefined();
+    expect(imported.nodes).toHaveLength(1);
+    expect(imported.nodes[0]['@id']).toBe('{{page.url}}#article');
+
+    const keys = extractVariableKeys({
+      'site.url': 'https://studio.example',
+      global: { brand_name: 'Studio Nova', phone: '+380501112233' },
+      emptyObj: {},
+    });
+    expect(keys).toEqual(['global.brand_name', 'global.phone', 'site.url']);
+    expect(keys).not.toContain('global');
+    expect(keys).not.toContain('emptyObj');
+
+    const tree = buildLayerBlockTree(
+      {
+        ir_version: 1,
+        nodes: [{ id: 'no_id_article', '@type': 'Article', fields: { headline: 'Hello' } }],
+      },
+      [
+        {
+          layer: 'rich_results',
+          severity: 'error',
+          code: 'RR_MISSING_REQUIRED',
+          node_id: null,
+          field: 'image',
+          message: "Google Rich Results requires 'image' for type 'Article'",
+        },
+      ],
+    );
+    expect(tree[0].errorCount).toBe(1);
+    expect(tree[0].warningCount).toBe(0);
+  });
+
+  it('updates @type and scalar fields on nested blocks inside $repeat templates', () => {
+    const doc = {
+      ir_version: 1,
+      nodes: [
+        {
+          id: 'node_faq',
+          '@id': '{{page.url}}#faq',
+          '@type': 'FAQPage',
+          fields: {
+            mainEntity: {
+              $repeat: {
+                source: 'acf.faq_items',
+                on_invalid: 'skip_warn',
+                template: {
+                  '@type': 'Question',
+                  name: '{{item.question}}',
+                  acceptedAnswer: {
+                    '@type': 'Organization',
+                    name: '',
+                    url: '',
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+    };
+
+    const explicitPath = {
+      nodeId: 'node_faq',
+      segments: [
+        { kind: 'field' as const, key: 'mainEntity' },
+        { kind: 'repeat_template' as const },
+        { kind: 'field' as const, key: 'acceptedAnswer' },
+      ],
+    };
+    const updatedType = updateBlockMeta(doc, explicitPath, { '@type': 'Answer' });
+    const updatedText = updateBlockScalarField(
+      updatedType,
+      explicitPath,
+      'text',
+      '{{item.answer}}',
+    );
+
+    const faqFields = updatedText.nodes[0].fields.mainEntity as {
+      $repeat: { template: { acceptedAnswer: Record<string, unknown> } };
+    };
+    expect(faqFields.$repeat.template.acceptedAnswer['@type']).toBe('Answer');
+    expect(faqFields.$repeat.template.acceptedAnswer.text).toBe('{{item.answer}}');
+
+    // Resilient fallback when repeat_template segment is omitted
+    const fallbackPath = {
+      nodeId: 'node_faq',
+      segments: [
+        { kind: 'field' as const, key: 'mainEntity' },
+        { kind: 'field' as const, key: 'acceptedAnswer' },
+      ],
+    };
+    const fallbackUpdated = updateBlockMeta(doc, fallbackPath, { '@type': 'Answer' });
+    const fallbackFields = fallbackUpdated.nodes[0].fields.mainEntity as {
+      $repeat: { template: { acceptedAnswer: Record<string, unknown> } };
+    };
+    expect(fallbackFields.$repeat.template.acceptedAnswer['@type']).toBe('Answer');
   });
 });

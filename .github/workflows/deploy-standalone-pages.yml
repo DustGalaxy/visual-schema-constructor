@@ -3,6 +3,7 @@ name: Deploy Standalone to GitHub Pages
 on:
   push:
     branches:
+      - master
       - standalone-local
     paths:
       - 'apps/web-standalone/**'
