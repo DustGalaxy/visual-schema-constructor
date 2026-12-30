@@ -1,0 +1,36 @@
+{
+  "name": "xss_script_escaping",
+  "description": "HTML/JS break sequences are safely escaped in rendered script tag",
+  "input": {
+    "global": {
+      "ir_version": 1,
+      "nodes": [
+        {
+          "id": "org",
+          "@id": "https://example.com/#org",
+          "@type": "Organization",
+          "fields": {
+            "name": "Evil </script><script>alert(1)</script> <!-- ]]> Inc."
+          }
+        }
+      ]
+    },
+    "template": null,
+    "override_doc": null,
+    "variables": {},
+    "base_host": "example.com",
+    "is_paginated": false
+  },
+  "expected_status": "emitted",
+  "expected_diagnostic_codes": [],
+  "expected_jsonld": {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@id": "https://example.com/#org",
+        "@type": "Organization",
+        "name": "Evil </script><script>alert(1)</script> <!-- ]]> Inc."
+      }
+    ]
+  }
+}

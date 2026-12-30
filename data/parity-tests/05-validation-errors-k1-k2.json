@@ -1,0 +1,55 @@
+{
+  "name": "validation_errors_k1_k2",
+  "description": "Blocks INVALID_CURRENCY, INVALID_AVAILABILITY, INVALID_URL, and SANITY_AMBIGUOUS_PRICE",
+  "input": {
+    "global": null,
+    "template": {
+      "ir_version": 1,
+      "nodes": [
+        {
+          "id": "p_bad",
+          "@id": "https://example.com/p/#product",
+          "@type": "Product",
+          "fields": {
+            "name": "Bad Product",
+            "url": "javascript:alert(1)",
+            "offers": {
+              "@type": "Offer",
+              "price": "1,299",
+              "priceCurrency": "грн",
+              "availability": "в наличии"
+            }
+          }
+        }
+      ]
+    },
+    "override_doc": null,
+    "variables": {},
+    "base_host": "example.com",
+    "is_paginated": false
+  },
+  "expected_status": "blocked",
+  "expected_diagnostic_codes": [
+    "INVALID_CURRENCY",
+    "INVALID_AVAILABILITY",
+    "INVALID_URL",
+    "SANITY_AMBIGUOUS_PRICE"
+  ],
+  "expected_jsonld": {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@id": "https://example.com/p/#product",
+        "@type": "Product",
+        "name": "Bad Product",
+        "url": "javascript:alert(1)",
+        "offers": {
+          "@type": "Offer",
+          "price": "1,299",
+          "priceCurrency": "грн",
+          "availability": "в наличии"
+        }
+      }
+    ]
+  }
+}

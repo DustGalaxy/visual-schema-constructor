@@ -1,0 +1,81 @@
+{
+  "name": "pagination_filter",
+  "description": "Paginated pages strip non-allowed rich blocks such as FAQPage and Product",
+  "input": {
+    "global": {
+      "ir_version": 1,
+      "nodes": [
+        {
+          "id": "org",
+          "@id": "https://example.com/#org",
+          "@type": "Organization",
+          "fields": {
+            "name": "Shop"
+          }
+        }
+      ]
+    },
+    "template": {
+      "ir_version": 1,
+      "nodes": [
+        {
+          "id": "faq",
+          "@id": "https://example.com/cat/#faq",
+          "@type": "FAQPage",
+          "fields": {
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "Q",
+                "acceptedAnswer": { "@type": "Answer", "text": "A" }
+              }
+            ]
+          }
+        },
+        {
+          "id": "bc",
+          "@id": "https://example.com/cat/#bc",
+          "@type": "BreadcrumbList",
+          "fields": {
+            "itemListElement": [
+              {
+                "@type": "ListItem",
+                "position": 1,
+                "name": "Home",
+                "item": "https://example.com/"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "override_doc": null,
+    "variables": {},
+    "base_host": "example.com",
+    "is_paginated": true
+  },
+  "expected_status": "emitted",
+  "expected_diagnostic_codes": [],
+  "expected_jsonld": {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@id": "https://example.com/#org",
+        "@type": "Organization",
+        "name": "Shop"
+      },
+      {
+        "@id": "https://example.com/cat/#bc",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Home",
+            "item": "https://example.com/"
+          }
+        ]
+      }
+    ]
+  }
+}

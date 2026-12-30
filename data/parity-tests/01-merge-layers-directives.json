@@ -1,0 +1,93 @@
+{
+  "name": "merge_layers_directives",
+  "description": "3-layer merge (global, template, override), $unset, $merge (append, replace, remove), disabled, and $if",
+  "input": {
+    "global": {
+      "ir_version": 1,
+      "nodes": [
+        {
+          "id": "node_org",
+          "@id": "https://example.com/#org",
+          "@type": "Organization",
+          "fields": {
+            "name": "Agency Global",
+            "url": "https://example.com/",
+            "telephone": "+1 555 010 9999",
+            "sameAs": ["https://t.me/agency"],
+            "description": "Old description"
+          }
+        },
+        {
+          "id": "node_disabled",
+          "@id": "https://example.com/#disabled",
+          "@type": "WebSite",
+          "fields": {
+            "name": "Will be disabled"
+          }
+        }
+      ]
+    },
+    "template": {
+      "ir_version": 1,
+      "nodes": [
+        {
+          "id": "node_org",
+          "fields": {
+            "sameAs": {
+              "$merge": "append",
+              "items": ["https://linkedin.com/company/agency"]
+            },
+            "description": { "$unset": true }
+          }
+        },
+        {
+          "id": "node_hidden",
+          "@id": "https://example.com/#hidden",
+          "@type": "Service",
+          "$if": "feature.enabled",
+          "fields": {
+            "name": "Hidden Service"
+          }
+        }
+      ]
+    },
+    "override_doc": {
+      "ir_version": 1,
+      "nodes": [
+        {
+          "id": "node_disabled",
+          "disabled": true
+        },
+        {
+          "id": "node_org",
+          "fields": {
+            "telephone": { "$unset": true },
+            "sameAs": {
+              "$merge": "remove",
+              "items": ["https://t.me/agency"]
+            }
+          }
+        }
+      ]
+    },
+    "variables": {
+      "feature.enabled": false
+    },
+    "base_host": "example.com",
+    "is_paginated": false
+  },
+  "expected_status": "emitted",
+  "expected_diagnostic_codes": [],
+  "expected_jsonld": {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@id": "https://example.com/#org",
+        "@type": "Organization",
+        "name": "Agency Global",
+        "url": "https://example.com/",
+        "sameAs": ["https://linkedin.com/company/agency"]
+      }
+    ]
+  }
+}

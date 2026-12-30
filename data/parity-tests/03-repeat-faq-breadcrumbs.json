@@ -1,0 +1,104 @@
+{
+  "name": "repeat_faq_breadcrumbs",
+  "description": "$repeat with item.position, item.index, skip_warn policy",
+  "input": {
+    "global": null,
+    "template": {
+      "ir_version": 1,
+      "nodes": [
+        {
+          "id": "bc",
+          "@id": "https://example.com/blog/#breadcrumbs",
+          "@type": "BreadcrumbList",
+          "fields": {
+            "itemListElement": {
+              "$repeat": {
+                "source": "wp.breadcrumbs",
+                "on_invalid": "skip_warn",
+                "template": {
+                  "@type": "ListItem",
+                  "position": "{{item.position}}",
+                  "name": "{{item.name}}",
+                  "item": "{{item.url}}"
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "faq",
+          "@id": "https://example.com/blog/#faq",
+          "@type": "FAQPage",
+          "fields": {
+            "mainEntity": {
+              "$repeat": {
+                "source": "acf.faq",
+                "on_invalid": "skip_warn",
+                "template": {
+                  "@type": "Question",
+                  "name": "{{item.q}}",
+                  "acceptedAnswer": {
+                    "@type": "Answer",
+                    "text": "{{item.a}}"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "override_doc": null,
+    "variables": {
+      "wp.breadcrumbs": [
+        { "name": "Home", "url": "https://example.com/" },
+        { "name": "Blog", "url": "https://example.com/blog/" }
+      ],
+      "acf.faq": [
+        { "q": "Q1", "a": "A1" },
+        { "q": "", "a": "" }
+      ]
+    },
+    "base_host": "example.com",
+    "is_paginated": false
+  },
+  "expected_status": "emitted",
+  "expected_diagnostic_codes": ["REPEAT_INVALID_ITEM"],
+  "expected_jsonld": {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@id": "https://example.com/blog/#breadcrumbs",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Home",
+            "item": "https://example.com/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "Blog",
+            "item": "https://example.com/blog/"
+          }
+        ]
+      },
+      {
+        "@id": "https://example.com/blog/#faq",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Q1",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "A1"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

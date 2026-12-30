@@ -1,0 +1,103 @@
+{
+  "name": "wc_product_variations",
+  "description": "WooCommerce variable product mapped to ProductGroup with $repeat variants",
+  "input": {
+    "global": null,
+    "template": {
+      "ir_version": 1,
+      "nodes": [
+        {
+          "id": "pg",
+          "@id": "{{page.url}}#product-group",
+          "@type": "ProductGroup",
+          "fields": {
+            "name": "{{wc.title}}",
+            "productGroupID": "{{wc.sku}}",
+            "hasVariant": {
+              "$repeat": {
+                "source": "wc.variations",
+                "on_invalid": "skip_warn",
+                "template": {
+                  "@type": "Product",
+                  "name": "{{item.name}}",
+                  "sku": "{{item.sku}}",
+                  "url": "{{item.url}}",
+                  "offers": {
+                    "@type": "Offer",
+                    "price": "{{item.price}}",
+                    "priceCurrency": "{{wc.currency}}",
+                    "availability": "{{item.stock_status}}"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "override_doc": null,
+    "variables": {
+      "page.url": "https://shop.example.com/tshirt/",
+      "wc.title": "Cotton T-Shirt",
+      "wc.sku": "TSHIRT",
+      "wc.currency": "EUR",
+      "wc.variations": [
+        {
+          "name": "Cotton T-Shirt - Red / M",
+          "sku": "TSHIRT-RED-M",
+          "url": "https://shop.example.com/tshirt/?attribute_color=red&attribute_size=m",
+          "price": "29.90",
+          "stock_status": "InStock"
+        },
+        {
+          "name": "Cotton T-Shirt - Blue / L",
+          "sku": "TSHIRT-BLUE-L",
+          "url": "https://shop.example.com/tshirt/?attribute_color=blue&attribute_size=l",
+          "price": "31.90",
+          "stock_status": "BackOrder"
+        }
+      ]
+    },
+    "base_host": "shop.example.com",
+    "is_paginated": false
+  },
+  "expected_status": "emitted",
+  "expected_diagnostic_codes": [],
+  "expected_jsonld": {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@id": "https://shop.example.com/tshirt/#product-group",
+        "@type": "ProductGroup",
+        "name": "Cotton T-Shirt",
+        "productGroupID": "TSHIRT",
+        "hasVariant": [
+          {
+            "@type": "Product",
+            "name": "Cotton T-Shirt - Red / M",
+            "sku": "TSHIRT-RED-M",
+            "url": "https://shop.example.com/tshirt/?attribute_color=red&attribute_size=m",
+            "offers": {
+              "@type": "Offer",
+              "price": 29.9,
+              "priceCurrency": "EUR",
+              "availability": "InStock"
+            }
+          },
+          {
+            "@type": "Product",
+            "name": "Cotton T-Shirt - Blue / L",
+            "sku": "TSHIRT-BLUE-L",
+            "url": "https://shop.example.com/tshirt/?attribute_color=blue&attribute_size=l",
+            "offers": {
+              "@type": "Offer",
+              "price": 31.9,
+              "priceCurrency": "EUR",
+              "availability": "BackOrder"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

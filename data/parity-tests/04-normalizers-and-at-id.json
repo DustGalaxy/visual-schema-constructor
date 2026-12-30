@@ -1,0 +1,60 @@
+{
+  "name": "normalizers_and_at_id_fallback",
+  "description": "E.164 phone (with and without +), price, ISO currency, ISO date, URL utm stripping, double slash collapse, @id fallback from base_host",
+  "input": {
+    "global": {
+      "ir_version": 1,
+      "nodes": [
+        {
+          "id": "org",
+          "@id": "{{page.url | site.url}}#organization",
+          "@type": "Organization",
+          "fields": {
+            "name": "Demo",
+            "url": "https://example.com//about/?utm_source=fb&page=2",
+            "logo": "/assets//logo.png?gclid=123",
+            "telephone": "+38 (050) 123-45-67"
+          }
+        },
+        {
+          "id": "article",
+          "@id": "https://example.com/post/#article",
+          "@type": "Article",
+          "fields": {
+            "headline": "Hello",
+            "datePublished": "2026-12-11 09:30:00Z"
+          }
+        }
+      ]
+    },
+    "template": null,
+    "override_doc": null,
+    "variables": {
+      "page.url": "",
+      "site.url": ""
+    },
+    "base_host": "example.com",
+    "is_paginated": false
+  },
+  "expected_status": "emitted",
+  "expected_diagnostic_codes": [],
+  "expected_jsonld": {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@id": "https://example.com/#organization",
+        "@type": "Organization",
+        "name": "Demo",
+        "url": "https://example.com/about/?page=2",
+        "logo": "https://example.com/assets/logo.png",
+        "telephone": "+380501234567"
+      },
+      {
+        "@id": "https://example.com/post/#article",
+        "@type": "Article",
+        "headline": "Hello",
+        "datePublished": "2026-12-11T09:30:00Z"
+      }
+    ]
+  }
+}

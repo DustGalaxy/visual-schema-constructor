@@ -1,0 +1,77 @@
+name: CI & Rust/PHP Parity
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, tests & parity)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cargo fmt check
+        run: cargo fmt --all -- --check
+
+      - name: Cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Cargo test
+        run: cargo test --workspace
+
+  php-parity:
+    name: PHP 8.3 (lint & parity tests)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+
+      - name: PHP syntax lint
+        run: |
+          find connectors/wordpress/agency-schema-ops -name '*.php' -print0 | xargs -0 -n1 php -l
+
+      - name: Run PHP parity & unit tests
+        run: php connectors/wordpress/agency-schema-ops/tests/run-parity-tests.php
+
+  frontend:
+    name: Frontend (test, build, arch:check)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify apps/web-standalone
+        working-directory: apps/web-standalone
+        run: |
+          npm ci
+          npm test
+          npm run build
+          npm run arch:check
+
+      - name: Verify apps/web
+        working-directory: apps/web
+        run: |
+          npm ci
+          npm test
+          npm run build
+          npm run arch:check

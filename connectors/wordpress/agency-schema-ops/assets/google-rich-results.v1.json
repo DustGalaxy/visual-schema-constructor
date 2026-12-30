@@ -1,0 +1,100 @@
+{
+  "version": "1.2.0",
+  "types": {
+    "Organization": {
+      "kind": "rich_results",
+      "verified_at": "2026-12-30",
+      "source_url": "https://developers.google.com/search/docs/appearance/structured-data/organization",
+      "required": [],
+      "recommended": ["name", "url", "logo", "sameAs", "contactPoint"]
+    },
+    "LocalBusiness": {
+      "kind": "rich_results",
+      "verified_at": "2026-12-30",
+      "source_url": "https://developers.google.com/search/docs/appearance/structured-data/local-business",
+      "required": ["name", "address"],
+      "recommended": ["telephone", "url", "openingHoursSpecification", "geo", "priceRange", "image"]
+    },
+    "WebSite": {
+      "kind": "rich_results",
+      "verified_at": "2026-12-30",
+      "source_url": "https://developers.google.com/search/docs/appearance/structured-data/site-names",
+      "required": [],
+      "recommended": ["name", "url", "inLanguage"]
+    },
+    "BreadcrumbList": {
+      "kind": "rich_results",
+      "verified_at": "2026-12-30",
+      "source_url": "https://developers.google.com/search/docs/appearance/structured-data/breadcrumb",
+      "required": ["itemListElement"],
+      "recommended": []
+    },
+    "Article": {
+      "kind": "rich_results",
+      "verified_at": "2026-12-30",
+      "source_url": "https://developers.google.com/search/docs/appearance/structured-data/article",
+      "required": [],
+      "recommended": ["headline", "image", "datePublished", "dateModified", "author", "publisher", "description"]
+    },
+    "BlogPosting": {
+      "kind": "rich_results",
+      "verified_at": "2026-12-30",
+      "source_url": "https://developers.google.com/search/docs/appearance/structured-data/article",
+      "required": [],
+      "recommended": ["headline", "image", "datePublished", "dateModified", "author", "publisher", "description"]
+    },
+    "Product": {
+      "kind": "rich_results",
+      "verified_at": "2026-12-30",
+      "source_url": "https://developers.google.com/search/docs/appearance/structured-data/product-snippet",
+      "required": ["name"],
+      "required_any_of": [["offers", "review", "aggregateRating"]],
+      "recommended": ["image", "description", "sku", "brand", "aggregateRating"]
+    },
+    "ProductGroup": {
+      "kind": "rich_results",
+      "verified_at": "2026-12-30",
+      "source_url": "https://developers.google.com/search/docs/appearance/structured-data/product-variants",
+      "required": ["name"],
+      "required_any_of": [["hasVariant"]],
+      "recommended": ["productGroupID", "description", "brand", "image"]
+    },
+    "Offer": {
+      "kind": "rich_results",
+      "verified_at": "2026-12-30",
+      "source_url": "https://developers.google.com/search/docs/appearance/structured-data/product-snippet",
+      "required": [],
+      "required_any_of": [["price", "priceSpecification"]],
+      "recommended": ["priceCurrency", "availability", "url"]
+    },
+    "AggregateOffer": {
+      "kind": "rich_results",
+      "verified_at": "2026-12-30",
+      "source_url": "https://developers.google.com/search/docs/appearance/structured-data/product-snippet",
+      "required": ["lowPrice", "priceCurrency"],
+      "recommended": ["highPrice", "offerCount"]
+    },
+    "AggregateRating": {
+      "kind": "rich_results",
+      "verified_at": "2026-12-30",
+      "source_url": "https://developers.google.com/search/docs/appearance/structured-data/review-snippet",
+      "required": ["ratingValue"],
+      "required_any_of": [["ratingCount", "reviewCount"]],
+      "recommended": ["bestRating", "worstRating"]
+    },
+    "Service": {
+      "kind": "schema_structure",
+      "verified_at": "2026-12-30",
+      "source_url": "https://schema.org/Service",
+      "required": [],
+      "recommended": ["name", "provider", "serviceType", "areaServed", "offers", "description"]
+    },
+    "FAQPage": {
+      "kind": "schema_structure",
+      "verified_at": "2026-12-30",
+      "source_url": "https://schema.org/FAQPage",
+      "required": ["mainEntity"],
+      "recommended": []
+    }
+  }
+}

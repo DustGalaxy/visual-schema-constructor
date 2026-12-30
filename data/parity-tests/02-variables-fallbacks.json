@@ -1,0 +1,62 @@
+{
+  "name": "variables_fallbacks",
+  "description": "Variable fallback chains, nested lookup, quoted literals containing pipe, missing vars omitted",
+  "input": {
+    "global": {
+      "ir_version": 1,
+      "nodes": [
+        {
+          "id": "prod",
+          "@id": "{{page.url}}#product",
+          "@type": "Product",
+          "fields": {
+            "name": "{{wc.title | wp.post_title}} — {{global.brand}}",
+            "description": "{{missing.desc | '' | 'Fast | Reliable'}}",
+            "sku": "{{missing.sku}}",
+            "offers": {
+              "@type": "Offer",
+              "price": "{{wc.sale_price | wc.price | '0'}}",
+              "priceCurrency": "{{wc.currency | global.currency | 'USD'}}",
+              "availability": "InStock"
+            }
+          }
+        }
+      ]
+    },
+    "template": null,
+    "override_doc": null,
+    "variables": {
+      "page.url": "https://shop.example.com/item/",
+      "wp": {
+        "post_title": "Widget"
+      },
+      "global": {
+        "brand": "Acme",
+        "currency": "uah"
+      },
+      "wc.sale_price": "",
+      "wc.price": "199,50"
+    },
+    "base_host": "shop.example.com",
+    "is_paginated": false
+  },
+  "expected_status": "emitted",
+  "expected_diagnostic_codes": [],
+  "expected_jsonld": {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@id": "https://shop.example.com/item/#product",
+        "@type": "Product",
+        "name": "Widget — Acme",
+        "description": "Fast | Reliable",
+        "offers": {
+          "@type": "Offer",
+          "price": 199.5,
+          "priceCurrency": "UAH",
+          "availability": "InStock"
+        }
+      }
+    ]
+  }
+}

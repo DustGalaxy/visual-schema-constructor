@@ -51,6 +51,14 @@
       "required_any_of": [["offers", "review", "aggregateRating"]],
       "recommended": ["image", "description", "sku", "brand", "aggregateRating"]
     },
+    "ProductGroup": {
+      "kind": "rich_results",
+      "verified_at": "2026-12-30",
+      "source_url": "https://developers.google.com/search/docs/appearance/structured-data/product-variants",
+      "required": ["name"],
+      "required_any_of": [["hasVariant"]],
+      "recommended": ["productGroupID", "description", "brand", "image"]
+    },
     "Offer": {
       "kind": "rich_results",
       "verified_at": "2026-12-30",
