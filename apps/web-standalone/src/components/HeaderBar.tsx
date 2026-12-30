@@ -140,8 +140,12 @@ export function HeaderBar({
         <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-notion-border bg-notion-subtle text-notion-text">
           <FileCode2 className="h-3.5 w-3.5" />
         </div>
-        <h1 className="hidden truncate text-[0.84375rem] font-semibold tracking-tight text-notion-text sm:block">
-          Schema Ops
+        <h1
+          title="Visual Schema Constructor (VSC)"
+          className="hidden truncate text-[0.84375rem] font-semibold tracking-tight text-notion-text sm:block"
+        >
+          <span className="xl:hidden">VSC</span>
+          <span className="hidden xl:inline">Visual Schema Constructor</span>
         </h1>
 
         {!ready && (

@@ -127,7 +127,7 @@ export function LayerGuideModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Справка по Agency Schema Ops"
+        aria-label="Справка по Visual Schema Constructor (VSC)"
         onClick={(e) => e.stopPropagation()}
         className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-notion-border-strong bg-notion-elevated shadow-2xl"
       >
@@ -137,7 +137,7 @@ export function LayerGuideModal({
             <Layers className="h-4 w-4 shrink-0 text-notion-purple" />
             <div>
               <h2 className="text-sm font-semibold text-notion-text">
-                Справка по Agency Schema Ops
+                Справка по Visual Schema Constructor (VSC)
               </h2>
               <p className="text-[0.6875rem] text-notion-secondary">
                 {siteMode === 'static'

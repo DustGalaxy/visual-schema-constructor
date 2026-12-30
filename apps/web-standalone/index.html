@@ -4,6 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#191919" media="(prefers-color-scheme: dark)" />
     <script>
       try {
         const saved = localStorage.getItem('color-scheme');
@@ -14,10 +16,113 @@
         // ignore storage access errors
       }
     </script>
-    <title>Agency Schema Ops — Control Plane</title>
+
+    <title>Visual Schema Constructor (VSC) — Визуальный конструктор JSON-LD и Schema.org</title>
+    <meta
+      name="description"
+      content="Visual Schema Constructor (VSC) — бесплатный локальный визуальный конструктор микроразметки Schema.org (JSON-LD) с проверкой Google Rich Results, переменными, циклами, версиями и экспортом в HTML или WordPress."
+    />
+    <meta name="robots" content="index, follow" />
+    <meta name="author" content="DustGalaxy" />
+    <link rel="canonical" href="https://dustgalaxy.github.io/visual-schema-constructor/" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="ru_RU" />
+    <meta property="og:site_name" content="Visual Schema Constructor (VSC)" />
+    <meta
+      property="og:title"
+      content="Visual Schema Constructor (VSC) — Визуальный конструктор JSON-LD и Schema.org"
+    />
+    <meta
+      property="og:description"
+      content="Создавайте, проверяйте и экспортируйте микроразметку Schema.org (JSON-LD) прямо в браузере без сервера и регистрации. Поддержка обычных сайтов и WordPress."
+    />
+    <meta property="og:url" content="https://dustgalaxy.github.io/visual-schema-constructor/" />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary" />
+    <meta
+      name="twitter:title"
+      content="Visual Schema Constructor (VSC) — Конструктор JSON-LD и Schema.org"
+    />
+    <meta
+      name="twitter:description"
+      content="Бесплатный браузерный конструктор микроразметки Schema.org с валидацией Google Rich Results, переменными и экспортом в HTML / WordPress."
+    />
+
+    <!-- Structured Data (JSON-LD) — compiled & verified by Visual Schema Constructor WASM engine (0 errors, sha256: e301b832e8d4...) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@id": "https://dustgalaxy.github.io/visual-schema-constructor/#website",
+            "@type": "WebSite",
+            "inLanguage": "ru",
+            "name": "Visual Schema Constructor (VSC)",
+            "url": "https://dustgalaxy.github.io/visual-schema-constructor/"
+          },
+          {
+            "@id": "https://dustgalaxy.github.io/visual-schema-constructor/#app",
+            "@type": "Service",
+            "description": "Бесплатный локальный визуальный конструктор микроразметки Schema.org (JSON-LD) с проверкой Google Rich Results, переменными, циклами $repeat, историей релизов и экспортом в HTML или WordPress.",
+            "name": "Visual Schema Constructor (VSC)",
+            "provider": {
+              "@type": "Organization",
+              "name": "DustGalaxy",
+              "url": "https://github.com/DustGalaxy/visual-schema-constructor"
+            },
+            "serviceType": "Визуальный конструктор Schema.org (JSON-LD)",
+            "url": "https://dustgalaxy.github.io/visual-schema-constructor/"
+          },
+          {
+            "@id": "https://dustgalaxy.github.io/visual-schema-constructor/#faq",
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Нет. VSC работает полностью в браузере (WASM), все проекты и история релизов хранятся локально в localStorage и могут сохраняться в портативный файл .schemaops.json."
+                },
+                "name": "Нужен ли сервер или регистрация для работы в Visual Schema Constructor?"
+              },
+              {
+                "@type": "Question",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Поддерживаются два режима: «Обычный сайт» (экспорт готового script-тега JSON-LD или HTML-сниппета) и «CMS / WordPress» (шаблоны, URL Overrides, циклы $repeat и опциональная отправка в WordPress)."
+                },
+                "name": "Какие сайты поддерживает Visual Schema Constructor (VSC)?"
+              },
+              {
+                "@type": "Question",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Встроенный Pre-publish Gate на базе движка Schema.org и правил Google Rich Results автоматически проверяет обязательные и рекомендуемые поля, ссылки @id и форматы данных перед экспортом."
+                },
+                "name": "Как проверяется корректность созданной разметки?"
+              }
+            ]
+          }
+        ]
+      }
+    </script>
   </head>
   <body class="bg-notion-bg text-notion-text antialiased selection:bg-notion-blue-bg selection:text-notion-blue">
     <div id="root"></div>
+    <noscript>
+      <main style="max-width: 680px; margin: 40px auto; padding: 0 20px; font-family: system-ui, sans-serif; line-height: 1.6;">
+        <h1>Visual Schema Constructor (VSC)</h1>
+        <p>
+          Бесплатный браузерный визуальный конструктор микроразметки Schema.org (JSON-LD) с проверкой
+          Google Rich Results, переменными, циклами, историей релизов и экспортом в HTML или WordPress.
+        </p>
+        <p>Для работы интерактивного редактора включите JavaScript в браузере.</p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

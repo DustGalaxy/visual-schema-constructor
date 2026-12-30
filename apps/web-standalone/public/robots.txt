@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://dustgalaxy.github.io/visual-schema-constructor/sitemap.xml
