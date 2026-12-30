@@ -298,11 +298,15 @@ final class ASO_Collector
         ];
 
         // Ф12: guest display price respecting tax display settings.
-        $guest_price = function_exists('wc_get_price_to_display')
-            ? wc_get_price_to_display($product)
-            : $product->get_price();
-        if ($guest_price !== '' && is_numeric($guest_price) && (float) $guest_price >= 0) {
-            $fields['wc.price'] = (string) round((float) $guest_price, 2);
+        // Guard against wc_get_price_to_display() casting empty price "" to 0.0.
+        $raw_price = $product->get_price();
+        if ($raw_price !== '' && is_numeric($raw_price) && (float) $raw_price >= 0) {
+            $guest_price = function_exists('wc_get_price_to_display')
+                ? wc_get_price_to_display($product, ['price' => $raw_price])
+                : $raw_price;
+            if ($guest_price !== '' && is_numeric($guest_price) && (float) $guest_price >= 0) {
+                $fields['wc.price'] = (string) round((float) $guest_price, 2);
+            }
         }
 
         // Ф13: sale price ONLY when sale is currently active (respects schedule dates).
