@@ -4,6 +4,7 @@ import {
   updateBlockMeta,
   updateBlockScalarField,
 } from '../domain/blockTree';
+import { formatDiagnosticMessageRu } from '../domain/diagnosticMessages';
 import { importJsonLdToNodes } from '../domain/importJsonLd';
 import {
   computeLineDiff,
@@ -269,7 +270,7 @@ describe('Standalone Local-First Domain & Direct WP Push', () => {
     );
     expect(imported.error).toBeUndefined();
     expect(imported.nodes).toHaveLength(1);
-    expect(imported.nodes[0]['@id']).toBe('{{page.url}}#article');
+    expect(imported.nodes[0]['@id']).toBe('{{page.url | site.url}}#article');
 
     const keys = extractVariableKeys({
       'site.url': 'https://studio.example',
@@ -527,6 +528,160 @@ describe('Standalone Local-First Domain & Direct WP Push', () => {
       expect(failedRollbackFetch).toHaveBeenCalledTimes(4);
     } finally {
       globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('K1: validateFieldValue accepts UAH/InStock/full schema URL and rejects invalid currency/availability', () => {
+    expect(validateFieldValue('priceCurrency', 'UAH')).toBeNull();
+    expect(validateFieldValue('priceCurrency', 'грн')).toBe(
+      'Ожидается код валюты ISO 4217 (USD, EUR, UAH)',
+    );
+    expect(validateFieldValue('availability', 'InStock')).toBeNull();
+    expect(validateFieldValue('availability', 'https://schema.org/InStock')).toBeNull();
+    expect(validateFieldValue('availability', 'в наличии')).toBe(
+      'Ожидается статус Schema.org (например, InStock или https://schema.org/InStock)',
+    );
+  });
+
+  it('K2: validateFieldValue blocks javascript: URLs', () => {
+    expect(validateFieldValue('url', 'javascript:alert(1)')).toBe(
+      'Ожидается корректный URL (https://...)',
+    );
+    expect(validateFieldValue('url', 'https://example.com/product')).toBeNull();
+  });
+
+  it('K3: buildLayerBlockTree marks types without Google rules as hasGoogleRules: false', () => {
+    const vocab = {
+      version: 'test',
+      types: {
+        Thing: { parents: [], description: '' },
+        Event: { parents: ['Thing'], description: '' },
+        Recipe: { parents: ['Thing'], description: '' },
+        JobPosting: { parents: ['Thing'], description: '' },
+        VideoObject: { parents: ['Thing'], description: '' },
+        Review: { parents: ['Thing'], description: '' },
+        Product: { parents: ['Thing'], description: '' },
+        Organization: { parents: ['Thing'], description: '' },
+      },
+      properties: {},
+    };
+    const rules = {
+      version: '1.2.0',
+      types: {
+        Product: { kind: 'rich_results' as const, required: ['name'], recommended: [] },
+        Organization: { kind: 'rich_results' as const, required: [], recommended: ['name'] },
+      },
+    };
+    const doc = {
+      ir_version: 1,
+      nodes: [
+        { id: 'n_event', '@type': 'Event', fields: {} },
+        { id: 'n_recipe', '@type': 'Recipe', fields: {} },
+        { id: 'n_job', '@type': 'JobPosting', fields: {} },
+        { id: 'n_video', '@type': 'VideoObject', fields: {} },
+        { id: 'n_review', '@type': 'Review', fields: {} },
+        { id: 'n_product', '@type': 'Product', fields: { name: 'P' } },
+        { id: 'n_org', '@type': 'Organization', fields: { name: 'O' } },
+      ],
+    };
+
+    const tree = buildLayerBlockTree(doc, [], [], vocab, rules);
+    expect(tree.find((n) => n.path.nodeId === 'n_event')?.hasGoogleRules).toBe(false);
+    expect(tree.find((n) => n.path.nodeId === 'n_recipe')?.hasGoogleRules).toBe(false);
+    expect(tree.find((n) => n.path.nodeId === 'n_job')?.hasGoogleRules).toBe(false);
+    expect(tree.find((n) => n.path.nodeId === 'n_video')?.hasGoogleRules).toBe(false);
+    expect(tree.find((n) => n.path.nodeId === 'n_review')?.hasGoogleRules).toBe(false);
+    expect(tree.find((n) => n.path.nodeId === 'n_product')?.hasGoogleRules).toBe(true);
+    expect(tree.find((n) => n.path.nodeId === 'n_org')?.hasGoogleRules).toBe(true);
+  });
+
+  it('K4 & K5: importJsonLdToNodes parses multiple <script> tags, reports broken tag number, and adds @id fallback', () => {
+    const twoValid = `
+      <script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","name":"Acme"}</script>
+      <script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"Item"}</script>
+    `;
+    const resBoth = importJsonLdToNodes(twoValid);
+    expect(resBoth.error).toBeUndefined();
+    expect(resBoth.warnings).toBeUndefined();
+    expect(resBoth.nodes).toHaveLength(2);
+    expect(resBoth.nodes[0]['@id']).toBe('{{page.url | site.url}}#organization');
+    expect(resBoth.nodes[1]['@id']).toBe('{{page.url | site.url}}#product_2');
+
+    const oneBroken = `
+      <script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","name":"Acme"}</script>
+      <script type="application/ld+json">{ bad json }</script>
+    `;
+    const resPartial = importJsonLdToNodes(oneBroken);
+    expect(resPartial.error).toBeUndefined();
+    expect(resPartial.nodes).toHaveLength(1);
+    expect(resPartial.warnings).toHaveLength(1);
+    expect(resPartial.warnings?.[0]).toContain('#2');
+
+    const allBroken = `
+      <script type="application/ld+json">{ broken }</script>
+    `;
+    const resFail = importJsonLdToNodes(allBroken);
+    expect(resFail.nodes).toHaveLength(0);
+    expect(resFail.error).toContain('#1');
+  });
+
+  it('K6: formatDiagnosticMessageRu localizes validator diagnostics into Russian', () => {
+    const hasCyrillic = (text: string) => /[а-яА-ЯёЁ]/.test(text);
+
+    const samples = [
+      {
+        layer: 'rich_results' as const,
+        severity: 'error' as const,
+        code: 'RR_MISSING_REQUIRED',
+        node_id: 'p1',
+        field: 'name',
+        message: "Google Rich Results requires 'name' for type 'Product'",
+      },
+      {
+        layer: 'schema_core' as const,
+        severity: 'error' as const,
+        code: 'INVALID_CURRENCY',
+        node_id: 'p1',
+        field: 'priceCurrency',
+        message: "Invalid ISO 4217 currency code 'грн'; expected 3 uppercase Latin letters",
+      },
+      {
+        layer: 'schema_core' as const,
+        severity: 'error' as const,
+        code: 'INVALID_AVAILABILITY',
+        node_id: 'p1',
+        field: 'availability',
+        message: "Invalid availability 'в наличии'; expected Schema.org ItemAvailability",
+      },
+      {
+        layer: 'security_sanity' as const,
+        severity: 'error' as const,
+        code: 'INVALID_URL',
+        node_id: 'p1',
+        field: 'url',
+        message: "Invalid URL 'javascript:alert(1)' for 'url'; only http:// and https:// URLs are allowed",
+      },
+      {
+        layer: 'schema_core' as const,
+        severity: 'warning' as const,
+        code: 'MISSING_NODE_ID',
+        node_id: null,
+        field: '@id',
+        message: 'Block (Organization) has no @id and cannot be referenced by other nodes',
+      },
+      {
+        layer: 'schema_core' as const,
+        severity: 'error' as const,
+        code: 'DISALLOWED_PROPERTY',
+        node_id: 'p1',
+        field: 'foo',
+        message: "Property 'foo' is not allowed for @type [\"Product\"]",
+      },
+    ];
+
+    for (const s of samples) {
+      const translated = formatDiagnosticMessageRu(s);
+      expect(hasCyrillic(translated), `${s.code}: ${translated}`).toBe(true);
     }
   });
 });

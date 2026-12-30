@@ -8,6 +8,7 @@ import {
   ChevronRight,
   FileCode,
   Globe,
+  HelpCircle,
   Link2,
   Pencil,
   Plus,
@@ -201,7 +202,17 @@ function TreeRow({
               </span>
             )}
             {node.errorCount === 0 && node.warningCount === 0 && (
-              <CheckCircle2 className="h-3 w-3 text-notion-green" />
+              node.hasGoogleRules === false ? (
+                <span
+                  title="Правила Google не проверялись"
+                  aria-label="Правила Google не проверялись"
+                  className="inline-flex items-center text-notion-muted"
+                >
+                  <HelpCircle className="h-3 w-3" />
+                </span>
+              ) : (
+                <CheckCircle2 className="h-3 w-3 text-notion-green" />
+              )
             )}
           </div>
         )}

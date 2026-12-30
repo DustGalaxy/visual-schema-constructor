@@ -1720,6 +1720,15 @@ export function PropertyInspector({
                 {rootNode['@id']}
               </span>
             )}
+            {rules && rootSchemaType && (() => {
+              const rootRule = findNearestTypeRule(rootSchemaType, vocab, rules);
+              if (rootRule && rootRule.kind !== 'schema_structure') return null;
+              return (
+                <span className="rounded border border-notion-border bg-notion-subtle px-1.5 py-0.5 text-[0.65625rem] text-notion-secondary">
+                  Правила Google не проверялись
+                </span>
+              );
+            })()}
             {rootNode.disabled && (
               <span className="rounded bg-notion-red-bg px-1.5 py-0.5 text-[0.65625rem] font-medium text-notion-red">
                 Отключён

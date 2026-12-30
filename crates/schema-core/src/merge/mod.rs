@@ -111,17 +111,6 @@ pub fn merge_layers_raw(input: RawLayers) -> MergedGraph {
 
         let mut compiled_node = Map::new();
 
-        if let Some(ref raw_at_id) = node.at_id {
-            if let Some(Value::String(resolved_id)) = resolve_string(raw_at_id, &input.variables) {
-                let normalized_id =
-                    match normalize_url_with_base(&resolved_id, input.base_host.as_ref()) {
-                        Ok(norm) => norm.into_inner(),
-                        Err(_) => resolved_id,
-                    };
-                compiled_node.insert("@id".to_string(), Value::String(normalized_id));
-            }
-        }
-
         if let Some(ref at_type) = node.at_type {
             compiled_node.insert("@type".to_string(), at_type.to_json());
         }
@@ -138,6 +127,29 @@ pub fn merge_layers_raw(input: RawLayers) -> MergedGraph {
                 if !is_empty_value(&evaluated) {
                     compiled_node.insert(key.clone(), evaluated);
                 }
+            }
+        }
+
+        if let Some(ref raw_at_id) = node.at_id {
+            let resolved_opt = resolve_string(raw_at_id, &input.variables)
+                .and_then(|v| match v {
+                    Value::String(s) => Some(s),
+                    _ => None,
+                })
+                .or_else(|| {
+                    fallback_at_id(
+                        raw_at_id,
+                        input.base_host.as_ref(),
+                        compiled_node.get("url").and_then(Value::as_str),
+                    )
+                });
+            if let Some(resolved_id) = resolved_opt {
+                let normalized_id =
+                    match normalize_url_with_base(&resolved_id, input.base_host.as_ref()) {
+                        Ok(norm) => norm.into_inner(),
+                        Err(_) => resolved_id,
+                    };
+                compiled_node.insert("@id".to_string(), Value::String(normalized_id));
             }
         }
 
@@ -556,7 +568,8 @@ fn normalize_field_value(
             }
             val
         }
-        "url" | "embedUrl" | "@id" | "logo" | "image" => {
+        "url" | "embedUrl" | "contentUrl" | "thumbnailUrl" | "sameAs" | "item" | "@id" | "logo"
+        | "image" => {
             if let Value::String(ref s) = val {
                 if let Ok(norm) = normalize_url_with_base(s, base_host) {
                     return Value::String(norm.into_inner());
@@ -566,6 +579,30 @@ fn normalize_field_value(
         }
         _ => val,
     }
+}
+
+fn fallback_at_id(
+    raw_at_id: &str,
+    base_host: Option<&AllowedHost>,
+    node_url: Option<&str>,
+) -> Option<String> {
+    let hash_idx = raw_at_id.find('#')?;
+    let fragment = &raw_at_id[hash_idx..];
+    if fragment.len() <= 1 {
+        return None;
+    }
+    if let Some(host) = base_host {
+        return Some(format!("https://{}/{fragment}", host.as_ref()));
+    }
+    if let Some(url) = node_url {
+        let trimmed = url.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("http://") || lower.starts_with("https://") {
+            let base = trimmed.split('#').next().unwrap_or(trimmed);
+            return Some(format!("{base}{fragment}"));
+        }
+    }
+    None
 }
 
 fn is_empty_value(val: &Value) -> bool {

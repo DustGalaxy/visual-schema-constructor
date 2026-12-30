@@ -1,4 +1,31 @@
-import type { Diagnostic, GraphDocument, LayerKey, NodeIr } from './types';
+import type { Diagnostic, GraphDocument, LayerKey, NodeIr, RuleSet, SchemaVocab } from './types';
+
+function hasRichResultsRule(
+  schemaType: string,
+  vocab: SchemaVocab | null,
+  rules: RuleSet,
+): boolean {
+  const direct = rules.types[schemaType];
+  if (direct) return direct.kind !== 'schema_structure';
+  if (!vocab) return false;
+
+  const visited = new Set<string>([schemaType]);
+  const queue: string[] = [...(vocab.types[schemaType]?.parents ?? [])];
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    if (visited.has(curr)) continue;
+    visited.add(curr);
+    const rule = rules.types[curr];
+    if (rule) return rule.kind !== 'schema_structure';
+    const def = vocab.types[curr];
+    if (def) {
+      for (const parent of def.parents) {
+        if (!visited.has(parent)) queue.push(parent);
+      }
+    }
+  }
+  return false;
+}
 
 export type PathSegment =
   | { kind: 'field'; key: string }
@@ -24,6 +51,7 @@ export interface BlockTreeNode {
   disabled?: boolean;
   errorCount: number;
   warningCount: number;
+  hasGoogleRules?: boolean;
   children: BlockTreeNode[];
 }
 
@@ -294,6 +322,8 @@ export function buildLayerBlockTree(
   doc: GraphDocument,
   diagnostics: Diagnostic[],
   parentDocs: GraphDocument[] = [],
+  vocab: SchemaVocab | null = null,
+  rules: RuleSet | null = null,
 ): BlockTreeNode[] {
   return doc.nodes.map((node) => {
     const ownType = extractSchemaType(node['@type']);
@@ -308,6 +338,16 @@ export function buildLayerBlockTree(
     const { errorCount, warningCount } = countNodeDiagnostics(node, diagnostics);
     const rootPath: BlockPath = { nodeId: node.id, segments: [] };
 
+    let hasGoogleRules: boolean | undefined;
+    if (rules) {
+      const types = Array.isArray(node['@type'])
+        ? node['@type'].filter((t): t is string => typeof t === 'string')
+        : schemaType
+          ? [schemaType]
+          : [];
+      hasGoogleRules = types.some((t) => hasRichResultsRule(t, vocab, rules));
+    }
+
     return {
       key: pathKey(rootPath),
       path: rootPath,
@@ -318,6 +358,7 @@ export function buildLayerBlockTree(
       disabled: node.disabled,
       errorCount,
       warningCount,
+      hasGoogleRules,
       children: buildChildrenFromObject(node.id, [], node.fields),
     };
   });

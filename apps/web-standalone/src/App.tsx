@@ -52,6 +52,7 @@ export function App() {
   const [copied, setCopied] = useState(false);
   const [outputCollapsed, setOutputCollapsed] = useState(false);
   const [outputTab, setOutputTab] = useState<PreviewTab>('jsonld');
+  const [gateExpandSignal, setGateExpandSignal] = useState(0);
   const [diff, setDiff] = useState<SnapshotDiff | null>(null);
   const [wpPushing, setWpPushing] = useState(false);
   const [wpFeedback, setWpFeedback] = useState<WpPushFeedback | null>(null);
@@ -286,6 +287,17 @@ export function App() {
     }
   };
 
+  const handleOpenDiagnostics = useCallback(() => {
+    setOutputTab('jsonld');
+    setGateExpandSignal((n) => n + 1);
+    if (panelLayout.isCompactViewport) {
+      setLeftDrawerOpen(false);
+      setRightDrawerOpen(true);
+    } else {
+      setOutputCollapsed(false);
+    }
+  }, [panelLayout.isCompactViewport]);
+
   const handleCopyScript = async () => {
     if (state.compileOutcome?.status !== 'emitted') return;
     await navigator.clipboard.writeText(state.compileOutcome.script);
@@ -363,6 +375,7 @@ export function App() {
         onPublishLocal={handlePublishLocal}
         onCopyScript={handleCopyScript}
         onDownloadHtml={handleDownloadHtml}
+        onOpenDiagnostics={handleOpenDiagnostics}
       />
 
       <div className="relative flex min-h-0 flex-1">
@@ -619,6 +632,7 @@ export function App() {
               onResetGateHeight={panelLayout.resetGateHeight}
               onChangeTab={setOutputTab}
               activeLkgVersion={localProjects.activeLkgVersion}
+              gateExpandSignal={gateExpandSignal}
               releasesPanel={
                 <ReleasesPanel
                   projectId={localProjects.activeProject?.id ?? null}

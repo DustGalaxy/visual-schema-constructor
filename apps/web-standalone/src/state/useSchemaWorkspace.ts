@@ -342,18 +342,19 @@ export function useSchemaWorkspace(
   }, [activeLayerKey, globalDoc, templateDoc]);
 
   const blockTree = useMemo(
-    () => buildLayerBlockTree(activeDoc, compileOutcome?.diagnostics ?? [], parentDocs),
-    [activeDoc, compileOutcome, parentDocs],
+    () => buildLayerBlockTree(activeDoc, compileOutcome?.diagnostics ?? [], parentDocs, vocab, rules),
+    [activeDoc, compileOutcome, parentDocs, vocab, rules],
   );
 
   const globalTree = useMemo(
-    () => buildLayerBlockTree(globalDoc, compileOutcome?.diagnostics ?? [], []),
-    [globalDoc, compileOutcome],
+    () => buildLayerBlockTree(globalDoc, compileOutcome?.diagnostics ?? [], [], vocab, rules),
+    [globalDoc, compileOutcome, vocab, rules],
   );
 
   const templateTree = useMemo(
-    () => buildLayerBlockTree(templateDoc, compileOutcome?.diagnostics ?? [], [globalDoc]),
-    [templateDoc, compileOutcome, globalDoc],
+    () =>
+      buildLayerBlockTree(templateDoc, compileOutcome?.diagnostics ?? [], [globalDoc], vocab, rules),
+    [templateDoc, compileOutcome, globalDoc, vocab, rules],
   );
 
   const templateTrees = useMemo(() => {
@@ -384,7 +385,7 @@ export function useSchemaWorkspace(
       }
       return {
         template: tpl,
-        tree: buildLayerBlockTree(tpl.doc, diags, [globalDoc]),
+        tree: buildLayerBlockTree(tpl.doc, diags, [globalDoc], vocab, rules),
       };
     });
   }, [
@@ -397,12 +398,20 @@ export function useSchemaWorkspace(
     baseHost,
     isPaginated,
     previousPrice,
+    vocab,
+    rules,
   ]);
 
   const overrideTree = useMemo(
     () =>
-      buildLayerBlockTree(overrideDoc, compileOutcome?.diagnostics ?? [], [globalDoc, templateDoc]),
-    [overrideDoc, compileOutcome, globalDoc, templateDoc],
+      buildLayerBlockTree(
+        overrideDoc,
+        compileOutcome?.diagnostics ?? [],
+        [globalDoc, templateDoc],
+        vocab,
+        rules,
+      ),
+    [overrideDoc, compileOutcome, globalDoc, templateDoc, vocab, rules],
   );
 
   const pageUrl =

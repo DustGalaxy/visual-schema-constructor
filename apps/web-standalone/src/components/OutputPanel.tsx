@@ -10,7 +10,8 @@ import {
   Plus,
   ShieldAlert,
 } from 'lucide-react';
-import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { formatDiagnosticMessageRu } from '../domain/diagnosticMessages';
 import type { CompileOutcome, Diagnostic } from '../domain/types';
 import { OverlayScrollArea } from './OverlayScrollArea';
 
@@ -30,6 +31,7 @@ interface OutputPanelProps {
   onChangeTab?: (tab: PreviewTab) => void;
   releasesPanel?: ReactNode;
   activeLkgVersion?: number | null;
+  gateExpandSignal?: number;
   onToggleCollapse: () => void;
   onSelectDiagnostic: (diag: Diagnostic) => void;
   onQuickAddField: (diag: Diagnostic) => void;
@@ -74,7 +76,7 @@ function DiagnosticItem({
             {LAYER_LABELS[diag.layer]}
           </span>
         </div>
-        <p className="mt-1 text-notion-text">{diag.message}</p>
+        <p className="mt-1 text-notion-text">{formatDiagnosticMessageRu(diag)}</p>
         {(diag.node_id || diag.field) && (
           <p className="mt-0.5 truncate font-mono text-[0.625rem] text-notion-secondary">
             {diag.node_id ?? ''} {diag.field ? `· ${diag.field}` : ''}
@@ -114,12 +116,19 @@ export function OutputPanel({
   onChangeTab,
   releasesPanel,
   activeLkgVersion,
+  gateExpandSignal,
   onToggleCollapse,
   onSelectDiagnostic,
   onQuickAddField,
 }: OutputPanelProps) {
   const [internalTab, setInternalTab] = useState<PreviewTab>('jsonld');
   const [gateCollapsed, setGateCollapsed] = useState(false);
+
+  useEffect(() => {
+    if (gateExpandSignal) {
+      setGateCollapsed(false);
+    }
+  }, [gateExpandSignal]);
   const previewTab = activeTab ?? internalTab;
   const setPreviewTab = (tab: PreviewTab) => {
     setInternalTab(tab);
@@ -127,7 +136,10 @@ export function OutputPanel({
   };
 
   if (collapsed) {
-    const diagnostics = compileOutcome?.diagnostics ?? [];
+    const diagnostics = [...(compileOutcome?.diagnostics ?? [])].sort((a, b) => {
+    if (a.severity === b.severity) return 0;
+    return a.severity === 'error' ? -1 : 1;
+  });
     const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
     const warningCount = diagnostics.filter((d) => d.severity === 'warning').length;
     const isError = Boolean(compileError) || compileOutcome?.status === 'blocked';
@@ -261,7 +273,10 @@ export function OutputPanel({
       ? compileOutcome.script
       : '<!-- Экспорт <script> заблокирован до исправления ошибок валидации -->';
 
-  const diagnostics = compileOutcome?.diagnostics ?? [];
+  const diagnostics = [...(compileOutcome?.diagnostics ?? [])].sort((a, b) => {
+    if (a.severity === b.severity) return 0;
+    return a.severity === 'error' ? -1 : 1;
+  });
 
   return (
     <aside
@@ -360,7 +375,7 @@ export function OutputPanel({
       )}
 
       {gateCollapsed ? (
-        <div className="shrink-0 border-t border-notion-border px-3 py-2">
+        <div className="shrink-0 border-t border-notion-border bg-notion-elevated px-3 py-2">
           <button
             type="button"
             onClick={() => setGateCollapsed(false)}
@@ -374,37 +389,42 @@ export function OutputPanel({
           </button>
         </div>
       ) : (
-        <OverlayScrollArea
+        <div
           style={gateHeight ? { height: gateHeight } : undefined}
-          className={`shrink-0 ${gateHeight ? '' : 'max-h-56 border-t border-notion-border'}`}
-          contentClassName="p-3"
+          className={`flex shrink-0 flex-col border-t border-notion-border bg-notion-elevated ${
+            gateHeight ? '' : 'max-h-56'
+          }`}
         >
-          <button
-            type="button"
-            onClick={() => setGateCollapsed(true)}
-            aria-expanded={true}
-            className="mb-2 flex w-full items-center justify-between gap-2 text-left text-[0.6875rem] font-semibold uppercase tracking-wider text-notion-secondary hover:text-notion-text"
-          >
-            <span className="flex items-center gap-1.5">
-              <ChevronDown className="h-3.5 w-3.5" />
-              Проверка ({diagnostics.length})
-            </span>
-          </button>
-          {diagnostics.length === 0 ? (
-            <p className="text-xs text-notion-muted">Ошибок и предупреждений нет.</p>
-          ) : (
-            <ul className="space-y-2">
-              {diagnostics.map((d, idx) => (
-                <DiagnosticItem
-                  key={`${d.code}-${idx}`}
-                  diag={d}
-                  onSelect={onSelectDiagnostic}
-                  onQuickAdd={onQuickAddField}
-                />
-              ))}
-            </ul>
-          )}
-        </OverlayScrollArea>
+          <div className="shrink-0 px-3 pt-2.5 pb-1.5">
+            <button
+              type="button"
+              onClick={() => setGateCollapsed(true)}
+              aria-expanded={true}
+              className="flex w-full items-center justify-between gap-2 text-left text-[0.6875rem] font-semibold uppercase tracking-wider text-notion-secondary hover:text-notion-text"
+            >
+              <span className="flex items-center gap-1.5">
+                <ChevronDown className="h-3.5 w-3.5" />
+                Проверка ({diagnostics.length})
+              </span>
+            </button>
+          </div>
+          <OverlayScrollArea className="min-h-0 flex-1 bg-notion-elevated" contentClassName="px-3 pb-3 pt-0.5">
+            {diagnostics.length === 0 ? (
+              <p className="text-xs text-notion-muted">Ошибок и предупреждений нет.</p>
+            ) : (
+              <ul className="space-y-2">
+                {diagnostics.map((d, idx) => (
+                  <DiagnosticItem
+                    key={`${d.code}-${d.field ?? ''}-${idx}`}
+                    diag={d}
+                    onSelect={onSelectDiagnostic}
+                    onQuickAdd={onQuickAddField}
+                  />
+                ))}
+              </ul>
+            )}
+          </OverlayScrollArea>
+        </div>
       )}
     </aside>
   );

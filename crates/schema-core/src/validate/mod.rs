@@ -2,9 +2,13 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value};
 
-use crate::domain::{Diagnostic, GateLayer, GateStatus, RuleSet, SchemaVocab, Severity};
+use crate::domain::{
+    Diagnostic, GateLayer, GateStatus, NormalizedUrl, RuleSet, SchemaVocab, Severity,
+};
 use crate::merge::MergedGraph;
-use crate::normalize::{parse_price, PriceParseResult};
+use crate::normalize::{
+    is_valid_item_availability, normalize_currency_iso4217, parse_price, PriceParseResult,
+};
 
 /// Typestate stage 3: graph that passed Schema Core, Rich Results, and Security/Sanity gates
 /// (either `Pass` or `Warning`, never `Error`).
@@ -108,6 +112,19 @@ fn validate_graph(
             .map(ToString::to_string);
 
         let types = extract_types(obj.get("@type"));
+        if node_id.is_none() && !types.is_empty() {
+            diagnostics.push(Diagnostic {
+                layer: GateLayer::SchemaCore,
+                severity: Severity::Warning,
+                code: "MISSING_NODE_ID".to_string(),
+                node_id: None,
+                field: Some("@id".to_string()),
+                message: format!(
+                    "Block ({}) has no @id and cannot be referenced by other nodes",
+                    types.join(", ")
+                ),
+            });
+        }
         if types.is_empty() {
             diagnostics.push(Diagnostic {
                 layer: GateLayer::SchemaCore,
@@ -182,6 +199,7 @@ fn validate_graph(
         };
         check_price_sanity(node, &node_id, node_prev_price, &mut diagnostics);
         check_rating_sanity(node, vocab, &node_id, &mut diagnostics);
+        check_value_formats(node, vocab, &node_id, &mut diagnostics);
     }
 
     (compute_status(&diagnostics), diagnostics)
@@ -647,6 +665,152 @@ fn check_price_sanity(
         Value::Array(arr) => {
             for item in arr {
                 check_price_sanity(item, node_id, previous_price, diagnostics);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn is_url_field(key: &str, vocab: &SchemaVocab) -> bool {
+    if matches!(
+        key,
+        "url"
+            | "embedUrl"
+            | "contentUrl"
+            | "thumbnailUrl"
+            | "sameAs"
+            | "logo"
+            | "image"
+            | "item"
+            | "mainEntityOfPage"
+            | "target"
+    ) {
+        return true;
+    }
+    vocab
+        .properties
+        .get(key)
+        .is_some_and(|p| !p.ranges.is_empty() && p.ranges.iter().all(|r| r == "URL"))
+}
+
+fn validate_url_value(
+    val: &Value,
+    key: &str,
+    node_id: &Option<String>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    match val {
+        Value::String(s) => {
+            if NormalizedUrl::try_new(s).is_err() {
+                diagnostics.push(Diagnostic {
+                    layer: GateLayer::SecuritySanity,
+                    severity: Severity::Error,
+                    code: "INVALID_URL".to_string(),
+                    node_id: node_id.clone(),
+                    field: Some(key.to_string()),
+                    message: format!(
+                        "Invalid URL '{s}' for '{key}'; only http:// and https:// URLs are allowed"
+                    ),
+                });
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                if let Value::String(s) = item {
+                    if NormalizedUrl::try_new(s).is_err() {
+                        diagnostics.push(Diagnostic {
+                            layer: GateLayer::SecuritySanity,
+                            severity: Severity::Error,
+                            code: "INVALID_URL".to_string(),
+                            node_id: node_id.clone(),
+                            field: Some(key.to_string()),
+                            message: format!(
+                                "Invalid URL '{s}' for '{key}'; only http:// and https:// URLs are allowed"
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn check_value_formats(
+    val: &Value,
+    vocab: &SchemaVocab,
+    node_id: &Option<String>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    match val {
+        Value::Object(obj) => {
+            if let Some(curr_val) = obj.get("priceCurrency") {
+                let valid = curr_val
+                    .as_str()
+                    .is_some_and(|s| normalize_currency_iso4217(s).is_some());
+                if !valid {
+                    let raw = curr_val
+                        .as_str()
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| curr_val.to_string());
+                    diagnostics.push(Diagnostic {
+                        layer: GateLayer::SchemaCore,
+                        severity: Severity::Error,
+                        code: "INVALID_CURRENCY".to_string(),
+                        node_id: node_id.clone(),
+                        field: Some("priceCurrency".to_string()),
+                        message: format!(
+                            "Invalid ISO 4217 currency code '{raw}'; expected 3 uppercase Latin letters (e.g. UAH, USD, EUR)"
+                        ),
+                    });
+                }
+            }
+
+            if let Some(avail_val) = obj.get("availability") {
+                let valid = avail_val.as_str().is_some_and(is_valid_item_availability);
+                if !valid {
+                    let raw = avail_val
+                        .as_str()
+                        .map(ToString::to_string)
+                        .unwrap_or_else(|| avail_val.to_string());
+                    diagnostics.push(Diagnostic {
+                        layer: GateLayer::SchemaCore,
+                        severity: Severity::Error,
+                        code: "INVALID_AVAILABILITY".to_string(),
+                        node_id: node_id.clone(),
+                        field: Some("availability".to_string()),
+                        message: format!(
+                            "Invalid availability '{raw}'; expected Schema.org ItemAvailability (e.g. InStock, OutOfStock, PreOrder, or https://schema.org/InStock)"
+                        ),
+                    });
+                }
+            }
+
+            if let Some(Value::String(id_str)) = obj.get("@id") {
+                if id_str.contains(':') && NormalizedUrl::try_new(id_str).is_err() {
+                    diagnostics.push(Diagnostic {
+                        layer: GateLayer::SecuritySanity,
+                        severity: Severity::Error,
+                        code: "INVALID_URL".to_string(),
+                        node_id: node_id.clone(),
+                        field: Some("@id".to_string()),
+                        message: format!(
+                            "Invalid URL '{id_str}' for '@id'; only http:// and https:// URLs are allowed"
+                        ),
+                    });
+                }
+            }
+
+            for (key, child) in obj {
+                if !key.starts_with('@') && is_url_field(key, vocab) {
+                    validate_url_value(child, key, node_id, diagnostics);
+                }
+                check_value_formats(child, vocab, node_id, diagnostics);
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                check_value_formats(item, vocab, node_id, diagnostics);
             }
         }
         _ => {}

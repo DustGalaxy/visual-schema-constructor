@@ -12,6 +12,10 @@ export function ImportJsonLdDialog({ open, onClose, onImport }: ImportJsonLdDial
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [rawText, setRawText] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [pendingPartial, setPendingPartial] = useState<{
+    nodes: NodeIr[];
+    warnings: string[];
+  } | null>(null);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -62,6 +66,7 @@ export function ImportJsonLdDialog({ open, onClose, onImport }: ImportJsonLdDial
       dialogRef.current.returnValue = '';
     }
     setError(null);
+    setPendingPartial(null);
     onClose();
   };
 
@@ -69,11 +74,27 @@ export function ImportJsonLdDialog({ open, onClose, onImport }: ImportJsonLdDial
     const res = importJsonLdToNodes(rawText);
     if (res.error) {
       setError(res.error);
+      setPendingPartial(null);
+      return;
+    }
+    if (res.warnings && res.warnings.length > 0) {
+      setError(null);
+      setPendingPartial({ nodes: res.nodes, warnings: res.warnings });
       return;
     }
     onImport(res.nodes);
     setRawText('');
     setError(null);
+    setPendingPartial(null);
+    onClose();
+  };
+
+  const handleImportValidPartial = () => {
+    if (!pendingPartial) return;
+    onImport(pendingPartial.nodes);
+    setRawText('');
+    setError(null);
+    setPendingPartial(null);
     onClose();
   };
 
@@ -100,13 +121,29 @@ export function ImportJsonLdDialog({ open, onClose, onImport }: ImportJsonLdDial
         onChange={(e) => {
           setRawText(e.target.value);
           setError(null);
+          setPendingPartial(null);
         }}
         placeholder='{"@context":"https://schema.org","@type":"Organization","name":"Example","url":"https://example.com"}'
         className="mt-3 w-full rounded-lg border border-notion-border-strong bg-notion-bg p-3 font-mono text-xs text-notion-text focus:border-notion-accent focus:outline-none"
       />
 
       {error && (
-        <p className="mt-2 rounded bg-notion-red-bg px-2.5 py-1.5 text-xs text-notion-red">{error}</p>
+        <p className="mt-2 whitespace-pre-line rounded bg-notion-red-bg px-2.5 py-1.5 text-xs text-notion-red">
+          {error}
+        </p>
+      )}
+
+      {pendingPartial && (
+        <div className="mt-2 space-y-1 rounded border border-notion-amber-border bg-notion-amber-bg px-2.5 py-2 text-xs text-notion-amber">
+          <p className="font-medium">
+            Обнаружены ошибки в части тегов (валидных блоков: {pendingPartial.nodes.length}):
+          </p>
+          <ul className="list-disc space-y-0.5 pl-4">
+            {pendingPartial.warnings.map((w, i) => (
+              <li key={i}>{w}</li>
+            ))}
+          </ul>
+        </div>
       )}
 
       <div className="mt-4 flex justify-end gap-2">
@@ -117,13 +154,23 @@ export function ImportJsonLdDialog({ open, onClose, onImport }: ImportJsonLdDial
         >
           Отмена
         </button>
-        <button
-          type="button"
-          onClick={handleImport}
-          className="rounded-md bg-notion-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-notion-accent-hover"
-        >
-          Импортировать блоки
-        </button>
+        {pendingPartial ? (
+          <button
+            type="button"
+            onClick={handleImportValidPartial}
+            className="rounded-md bg-notion-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-notion-accent-hover"
+          >
+            Импортировать валидные ({pendingPartial.nodes.length})
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleImport}
+            className="rounded-md bg-notion-accent px-3 py-1.5 text-xs font-medium text-white hover:bg-notion-accent-hover"
+          >
+            Импортировать блоки
+          </button>
+        )}
       </div>
     </dialog>
   );

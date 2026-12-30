@@ -401,9 +401,30 @@ const URL_FIELD_KEYS = new Set([
   'contentUrl',
   'thumbnailUrl',
   'sameAs',
-  'availability',
   'itemCondition',
 ]);
+
+export const VALID_ITEM_AVAILABILITY = new Set([
+  'BackOrder',
+  'Discontinued',
+  'InStock',
+  'InStoreOnly',
+  'LimitedAvailability',
+  'MadeToOrder',
+  'OnlineOnly',
+  'OutOfStock',
+  'PreOrder',
+  'PreSale',
+  'Reserved',
+  'SoldOut',
+]);
+
+export function isValidItemAvailability(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const candidate = trimmed.replace(/^https?:\/\/schema\.org\//i, '');
+  return VALID_ITEM_AVAILABILITY.has(candidate);
+}
 const NUMBER_FIELD_KEYS = new Set([
   'price',
   'ratingValue',
@@ -462,6 +483,12 @@ export function validateFieldValue(
     return /^[+\d\s()./-]+$/.test(trimmed) && digits.length >= 5
       ? null
       : 'Ожидается номер телефона (например, +380...)';
+  }
+
+  if (fieldKey === 'availability') {
+    return isValidItemAvailability(trimmed)
+      ? null
+      : 'Ожидается статус Schema.org (например, InStock или https://schema.org/InStock)';
   }
 
   if (fieldKey === 'priceCurrency') {

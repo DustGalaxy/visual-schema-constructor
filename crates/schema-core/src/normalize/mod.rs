@@ -161,6 +161,46 @@ pub fn normalize_price(val: &Value) -> Option<f64> {
     }
 }
 
+/// Canonical Schema.org `ItemAvailability` enumeration values.
+pub const VALID_ITEM_AVAILABILITY: &[&str] = &[
+    "BackOrder",
+    "Discontinued",
+    "InStock",
+    "InStoreOnly",
+    "LimitedAvailability",
+    "MadeToOrder",
+    "OnlineOnly",
+    "OutOfStock",
+    "PreOrder",
+    "PreSale",
+    "Reserved",
+    "SoldOut",
+];
+
+/// Returns `true` if `raw` is a valid Schema.org `ItemAvailability` value
+/// (either short form like `"InStock"` or full `http(s)://schema.org/InStock`).
+pub fn is_valid_item_availability(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let candidate = if let Some(rest) = trimmed.strip_prefix("https://schema.org/") {
+        rest
+    } else if let Some(rest) = trimmed.strip_prefix("http://schema.org/") {
+        rest
+    } else if let Some((scheme_host, rest)) = trimmed.split_once("schema.org/") {
+        let lower_prefix = scheme_host.to_ascii_lowercase();
+        if lower_prefix == "https://" || lower_prefix == "http://" {
+            rest
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    VALID_ITEM_AVAILABILITY.contains(&candidate)
+}
+
 /// Normalizes currency code to uppercase 3-letter ISO 4217.
 pub fn normalize_currency_iso4217(raw: &str) -> Option<String> {
     let trimmed = raw.trim().to_ascii_uppercase();
@@ -282,6 +322,18 @@ mod tests {
         assert_eq!(normalize_currency_iso4217("US"), None);
         assert_eq!(normalize_currency_iso4217("123"), None);
         assert_eq!(normalize_currency_iso4217("US1"), None);
+    }
+
+    #[test]
+    fn item_availability_accepts_short_and_schema_org_url() {
+        assert!(is_valid_item_availability("InStock"));
+        assert!(is_valid_item_availability("https://schema.org/InStock"));
+        assert!(is_valid_item_availability("http://schema.org/OutOfStock"));
+        assert!(is_valid_item_availability("PreOrder"));
+        assert!(!is_valid_item_availability("в наличии"));
+        assert!(!is_valid_item_availability("in_stock"));
+        assert!(!is_valid_item_availability(""));
+        assert!(!is_valid_item_availability("https://example.com/InStock"));
     }
 
     #[test]

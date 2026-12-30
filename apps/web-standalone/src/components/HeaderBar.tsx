@@ -14,6 +14,7 @@ import {
   Rocket,
   RotateCcw,
   Save,
+  ShieldAlert,
   Sun,
   Trash2,
   Upload,
@@ -49,6 +50,7 @@ interface HeaderBarProps {
   onPublishLocal: () => void;
   onCopyScript: () => void;
   onDownloadHtml: () => void;
+  onOpenDiagnostics?: () => void;
 }
 
 export function HeaderBar({
@@ -77,6 +79,7 @@ export function HeaderBar({
   onPublishLocal,
   onCopyScript,
   onDownloadHtml,
+  onOpenDiagnostics,
 }: HeaderBarProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fileMenuRef = useRef<HTMLDivElement>(null);
@@ -126,6 +129,8 @@ export function HeaderBar({
 
   const canExport = compileOutcome?.status === 'emitted';
   const isBlocked = compileOutcome?.status === 'blocked';
+  const blockingErrorCount =
+    compileOutcome?.diagnostics.filter((d) => d.severity === 'error').length ?? 0;
   const isDark = colorScheme === 'dark';
   const activeProjectName =
     projects.find((p) => p.id === activeProjectId)?.name ?? (baseHost || 'проект');
@@ -558,6 +563,23 @@ export function HeaderBar({
         </button>
 
         <span className="mx-0.5 hidden h-4 w-px bg-notion-border md:inline-block" />
+
+        {/* Blocking error count next to Copy (visible on narrow viewports where OutputPanel is hidden) */}
+        {blockingErrorCount > 0 && (
+          <button
+            type="button"
+            onClick={onOpenDiagnostics}
+            title={`Есть блокирующие ошибки (${blockingErrorCount}) — открыть список проверки`}
+            aria-label={`Ошибок: ${blockingErrorCount} — открыть список проверки`}
+            className="inline-flex h-7 items-center gap-1 rounded-[5px] border border-notion-red-border bg-notion-red-bg px-2 text-xs font-medium text-notion-red transition hover:opacity-85"
+          >
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+            <span className="font-mono text-[0.6875rem] font-semibold leading-none">
+              {blockingErrorCount}
+            </span>
+            <span className="hidden sm:inline">ошиб.</span>
+          </button>
+        )}
 
         {/* Copy <script> */}
         <button

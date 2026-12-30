@@ -998,3 +998,282 @@ fn test_retest_offer_catalog_aggregate_offer_price_spec_dot_price_and_verb() {
         count_diag.message
     );
 }
+
+#[test]
+fn test_k1_currency_and_availability_validation() {
+    let vocab = SchemaVocab::full_schemaorg().unwrap();
+    let rules = RuleSet::mvp_default().unwrap();
+
+    // Invalid currency "грн" and invalid availability "в наличии" -> Blocked with both errors
+    let bad_doc: GraphDocument = serde_json::from_value(json!({
+        "ir_version": 1,
+        "nodes": [{
+            "id": "p_bad",
+            "@id": "https://example.com/#p-bad",
+            "@type": "Product",
+            "fields": {
+                "name": "Widget",
+                "offers": {
+                    "@type": "Offer",
+                    "price": "199.00",
+                    "priceCurrency": "грн",
+                    "availability": "в наличии"
+                }
+            }
+        }]
+    }))
+    .unwrap();
+
+    let diags = expect_blocked(
+        compile_and_validate(
+            RawLayers {
+                global: None,
+                template: Some(bad_doc),
+                override_doc: None,
+                variables: Map::new(),
+                base_host: Some(AllowedHost::try_new("example.com").unwrap()),
+                is_paginated: false,
+                previous_price: None,
+                previous_prices: std::collections::HashMap::new(),
+            },
+            vocab,
+            &rules,
+        )
+        .unwrap(),
+    );
+    let codes: Vec<&str> = diags
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| d.code.as_str())
+        .collect();
+    assert!(codes.contains(&"INVALID_CURRENCY"), "{codes:?}");
+    assert!(codes.contains(&"INVALID_AVAILABILITY"), "{codes:?}");
+
+    // Valid short form ("UAH", "InStock") and full URL ("https://schema.org/InStock") -> Emitted
+    for avail in ["InStock", "https://schema.org/InStock"] {
+        let good_doc: GraphDocument = serde_json::from_value(json!({
+            "ir_version": 1,
+            "nodes": [{
+                "id": "p_ok",
+                "@id": "https://example.com/#p-ok",
+                "@type": "Product",
+                "fields": {
+                    "name": "Widget",
+                    "offers": {
+                        "@type": "Offer",
+                        "price": "199.00",
+                        "priceCurrency": "UAH",
+                        "availability": avail
+                    }
+                }
+            }]
+        }))
+        .unwrap();
+        let snap = expect_emitted(
+            compile_and_validate(
+                RawLayers {
+                    global: None,
+                    template: Some(good_doc),
+                    override_doc: None,
+                    variables: Map::new(),
+                    base_host: Some(AllowedHost::try_new("example.com").unwrap()),
+                    is_paginated: false,
+                    previous_price: None,
+                    previous_prices: std::collections::HashMap::new(),
+                },
+                vocab,
+                &rules,
+            )
+            .unwrap(),
+        );
+        assert!(
+            !snap
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "INVALID_CURRENCY" || d.code == "INVALID_AVAILABILITY"),
+            "{:?}",
+            snap.diagnostics
+        );
+    }
+}
+
+#[test]
+fn test_k2_url_scheme_validation_blocks_non_http_urls() {
+    let vocab = SchemaVocab::full_schemaorg().unwrap();
+    let rules = RuleSet::mvp_default().unwrap();
+
+    for bad_url in [
+        "javascript:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "ftp://example.com/file",
+    ] {
+        let doc: GraphDocument = serde_json::from_value(json!({
+            "ir_version": 1,
+            "nodes": [{
+                "id": "p_xss",
+                "@id": "https://example.com/#p-xss",
+                "@type": "Product",
+                "fields": {
+                    "name": "Widget",
+                    "url": bad_url,
+                    "offers": {
+                        "@type": "Offer",
+                        "price": "100",
+                        "priceCurrency": "USD"
+                    }
+                }
+            }]
+        }))
+        .unwrap();
+
+        let diags = expect_blocked(
+            compile_and_validate(
+                RawLayers {
+                    global: None,
+                    template: Some(doc),
+                    override_doc: None,
+                    variables: Map::new(),
+                    base_host: Some(AllowedHost::try_new("example.com").unwrap()),
+                    is_paginated: false,
+                    previous_price: None,
+                    previous_prices: std::collections::HashMap::new(),
+                },
+                vocab,
+                &rules,
+            )
+            .unwrap(),
+        );
+        assert!(
+            diags.iter().any(|d| d.code == "INVALID_URL"
+                && d.severity == Severity::Error
+                && d.field.as_deref() == Some("url")),
+            "expected INVALID_URL for {bad_url}, got {diags:?}"
+        );
+    }
+
+    for ok_url in ["https://example.com/p", "http://example.com/p"] {
+        let doc: GraphDocument = serde_json::from_value(json!({
+            "ir_version": 1,
+            "nodes": [{
+                "id": "p_ok",
+                "@id": "https://example.com/#p-ok",
+                "@type": "Product",
+                "fields": {
+                    "name": "Widget",
+                    "url": ok_url,
+                    "offers": {
+                        "@type": "Offer",
+                        "price": "100",
+                        "priceCurrency": "USD"
+                    }
+                }
+            }]
+        }))
+        .unwrap();
+        let snap = expect_emitted(
+            compile_and_validate(
+                RawLayers {
+                    global: None,
+                    template: Some(doc),
+                    override_doc: None,
+                    variables: Map::new(),
+                    base_host: Some(AllowedHost::try_new("example.com").unwrap()),
+                    is_paginated: false,
+                    previous_price: None,
+                    previous_prices: std::collections::HashMap::new(),
+                },
+                vocab,
+                &rules,
+            )
+            .unwrap(),
+        );
+        assert!(!snap.diagnostics.iter().any(|d| d.code == "INVALID_URL"));
+    }
+}
+
+#[test]
+fn test_k5_organization_missing_at_id_warning_and_fallback() {
+    let vocab = SchemaVocab::full_schemaorg().unwrap();
+    let rules = RuleSet::mvp_default().unwrap();
+
+    // 1) Raw Organization without @id -> emits MISSING_NODE_ID warning
+    let no_id_doc: GraphDocument = serde_json::from_value(json!({
+        "ir_version": 1,
+        "nodes": [{
+            "id": "org_no_id",
+            "@type": "Organization",
+            "fields": {
+                "name": "Acme"
+            }
+        }]
+    }))
+    .unwrap();
+    let snap_warn = expect_emitted(
+        compile_and_validate(
+            RawLayers {
+                global: Some(no_id_doc),
+                template: None,
+                override_doc: None,
+                variables: Map::new(),
+                base_host: Some(AllowedHost::try_new("example.com").unwrap()),
+                is_paginated: false,
+                previous_price: None,
+                previous_prices: std::collections::HashMap::new(),
+            },
+            vocab,
+            &rules,
+        )
+        .unwrap(),
+    );
+    assert!(
+        snap_warn
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "MISSING_NODE_ID" && d.severity == Severity::Warning),
+        "{:?}",
+        snap_warn.diagnostics
+    );
+
+    // 2) Organization with @id template when page.url & site.url are empty -> falls back to base_host
+    let fallback_doc: GraphDocument = serde_json::from_value(json!({
+        "ir_version": 1,
+        "nodes": [{
+            "id": "org_fallback",
+            "@id": "{{page.url | site.url}}#organization",
+            "@type": "Organization",
+            "fields": {
+                "name": "Acme"
+            }
+        }]
+    }))
+    .unwrap();
+    let snap_ok = expect_emitted(
+        compile_and_validate(
+            RawLayers {
+                global: Some(fallback_doc),
+                template: None,
+                override_doc: None,
+                variables: vars_from_json(json!({ "page.url": "", "site.url": "" })),
+                base_host: Some(AllowedHost::try_new("example.com").unwrap()),
+                is_paginated: false,
+                previous_price: None,
+                previous_prices: std::collections::HashMap::new(),
+            },
+            vocab,
+            &rules,
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        snap_ok.compiled_jsonld["@graph"][0]["@id"],
+        "https://example.com/#organization"
+    );
+    assert!(
+        !snap_ok
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "MISSING_NODE_ID"),
+        "{:?}",
+        snap_ok.diagnostics
+    );
+}
