@@ -158,7 +158,15 @@ export async function pushViaWpRestApi(params: {
     const current = (await getRes.json()) as {
       content?: { raw?: string; rendered?: string };
     };
-    const rawContent = current.content?.raw ?? current.content?.rendered ?? '';
+    if (typeof current.content?.raw !== 'string') {
+      return {
+        ok: false,
+        status: getRes.status,
+        message:
+          'WordPress не вернул content.raw (проверьте права пользователя на редактирование записи). Отправка отменена, чтобы не перезаписать исходный контент готовым HTML.',
+      };
+    }
+    const rawContent = current.content.raw;
     const updatedContent = upsertMarkedScriptBlock(rawContent, params.renderedScript);
 
     const postRes = await fetch(endpoint, {
@@ -176,6 +184,31 @@ export async function pushViaWpRestApi(params: {
         ok: false,
         status: postRes.status,
         message: `Не удалось обновить запись (${postRes.status}): ${errText.slice(0, 180)}`,
+      };
+    }
+
+    const saved = (await postRes.json()) as {
+      content?: { raw?: string };
+    };
+    const savedRaw = saved.content?.raw;
+    const hasJsonLdScript =
+      typeof savedRaw === 'string' && /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>/i.test(savedRaw);
+
+    if (!hasJsonLdScript) {
+      // WordPress stripped the <script> tag (likely missing unfiltered_html capability) — roll back.
+      await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: authHeader,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ content: rawContent }),
+      }).catch(() => undefined);
+      return {
+        ok: false,
+        status: postRes.status,
+        message:
+          'WordPress вырезал тег <script type="application/ld+json"> (вероятно, у пользователя нет права unfiltered_html). Контент записи восстановлен.',
       };
     }
 

@@ -84,6 +84,7 @@ mod tests {
             base_host: None,
             is_paginated: false,
             previous_price: None,
+            previous_prices: std::collections::HashMap::new(),
         })
         .merge()
         .validate(

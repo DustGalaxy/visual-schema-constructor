@@ -96,12 +96,16 @@ final class ASO_Admin
                         $script = (string) ($item['rendered_script'] ?? '');
                         $sha = (string) ($item['sha256'] ?? '');
                         if ($source_id !== '' && $script !== '' && $sha !== '') {
+                            $safe_script = ASO_Security::sanitize_jsonld_script($script);
+                            if ($safe_script === null) {
+                                continue;
+                            }
                             $this->storage->upsert(
                                 $source_id,
                                 (string) ($item['canonical_url'] ?? ''),
                                 (int) ($item['version'] ?? 1),
                                 $sha,
-                                $script
+                                $safe_script
                             );
                             $count++;
                         }
@@ -132,12 +136,16 @@ final class ASO_Admin
                         $script = (string) ($item['rendered_script'] ?? '');
                         $sha = (string) ($item['sha256'] ?? '');
                         if ($source_id !== '' && $script !== '' && $sha !== '') {
+                            $safe_script = ASO_Security::sanitize_jsonld_script($script);
+                            if ($safe_script === null) {
+                                continue;
+                            }
                             $this->storage->upsert(
                                 $source_id,
                                 $url_by_source[$source_id] ?? home_url('/'),
                                 (int) ($item['version'] ?? 1),
                                 $sha,
-                                $script
+                                $safe_script
                             );
                             $saved++;
                         }

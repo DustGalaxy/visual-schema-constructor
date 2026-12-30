@@ -38,10 +38,19 @@ pub fn normalize_url_with_base(
     }
 }
 
-/// Normalizes a phone number to E.164 (`+` followed by 7..=15 digits).
+/// Result of parsing a price value without silently guessing ambiguous separators.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PriceParseResult {
+    Valid(f64),
+    Ambiguous,
+    Invalid,
+}
+
+/// Normalizes an international phone number to E.164 (`+` followed by 7..=15 digits).
+/// Numbers without a leading `+` are NOT modified to avoid inventing a wrong country code.
 pub fn normalize_phone_e164(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || !trimmed.starts_with('+') {
         return None;
     }
     let digits: String = trimmed.chars().filter(|c| c.is_ascii_digit()).collect();
@@ -52,17 +61,85 @@ pub fn normalize_phone_e164(raw: &str) -> Option<String> {
     }
 }
 
-/// Parses a finite numeric price from JSON `Number` or `String` (handles spaces and comma decimals).
-pub fn normalize_price(val: &Value) -> Option<f64> {
-    let parsed = match val {
-        Value::Number(n) => n.as_f64(),
+/// Parses a finite numeric price from JSON `Number` or `String`, flagging ambiguous comma formats
+/// (such as `"1,299"` with exactly 3 digits after a single comma).
+pub fn parse_price(val: &Value) -> PriceParseResult {
+    match val {
+        Value::Number(n) => match n.as_f64().filter(|p| p.is_finite()) {
+            Some(p) => PriceParseResult::Valid(p),
+            None => PriceParseResult::Invalid,
+        },
         Value::String(s) => {
-            let cleaned = s.trim().replace([' ', '\u{00a0}'], "").replace(',', ".");
-            cleaned.parse::<f64>().ok()
+            let cleaned = s.trim().replace([' ', '\u{00a0}'], "");
+            if cleaned.is_empty() {
+                return PriceParseResult::Invalid;
+            }
+            let has_comma = cleaned.contains(',');
+            let has_dot = cleaned.contains('.');
+
+            let normalized = if has_comma && has_dot {
+                let last_comma = cleaned.rfind(',').unwrap_or(0);
+                let last_dot = cleaned.rfind('.').unwrap_or(0);
+                if last_dot > last_comma {
+                    // US/UK style: 1,299.00
+                    if cleaned.matches('.').count() != 1 {
+                        return PriceParseResult::Invalid;
+                    }
+                    cleaned.replace(',', "")
+                } else {
+                    // EU style: 1.299,50
+                    if cleaned.matches(',').count() != 1 {
+                        return PriceParseResult::Invalid;
+                    }
+                    cleaned.replace('.', "").replace(',', ".")
+                }
+            } else if has_comma {
+                let comma_count = cleaned.matches(',').count();
+                if comma_count == 1 {
+                    let after = cleaned.split_once(',').map(|(_, r)| r).unwrap_or("");
+                    let digits_only =
+                        !after.is_empty() && after.bytes().all(|b| b.is_ascii_digit());
+                    if !digits_only {
+                        return PriceParseResult::Invalid;
+                    }
+                    if after.len() == 3 {
+                        return PriceParseResult::Ambiguous;
+                    }
+                    if after.len() == 1 || after.len() == 2 {
+                        cleaned.replace(',', ".")
+                    } else {
+                        return PriceParseResult::Invalid;
+                    }
+                } else {
+                    let mut parts = cleaned.split(',');
+                    let first = parts.next().unwrap_or("");
+                    let valid_groups = !first.is_empty()
+                        && first.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+                        && parts.all(|p| p.len() == 3 && p.bytes().all(|b| b.is_ascii_digit()));
+                    if !valid_groups {
+                        return PriceParseResult::Invalid;
+                    }
+                    cleaned.replace(',', "")
+                }
+            } else {
+                cleaned
+            };
+
+            match normalized.parse::<f64>() {
+                Ok(p) if p.is_finite() => PriceParseResult::Valid(p),
+                _ => PriceParseResult::Invalid,
+            }
         }
-        _ => None,
-    };
-    parsed.filter(|p| p.is_finite())
+        _ => PriceParseResult::Invalid,
+    }
+}
+
+/// Parses a finite numeric price from JSON `Number` or `String`.
+pub fn normalize_price(val: &Value) -> Option<f64> {
+    match parse_price(val) {
+        PriceParseResult::Valid(p) => Some(p),
+        PriceParseResult::Ambiguous | PriceParseResult::Invalid => None,
+    }
 }
 
 /// Normalizes currency code to uppercase 3-letter ISO 4217.
@@ -90,6 +167,11 @@ pub fn normalize_date_iso8601(raw: &str) -> Option<String> {
     if !is_date {
         return None;
     }
+    let month: u8 = s[5..7].parse().ok()?;
+    let day: u8 = s[8..10].parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
     if s.len() == 10 || bytes[10] == b'T' || bytes[10] == b' ' {
         Some(if s.len() > 10 && bytes[10] == b' ' {
             let mut normalized = s.to_string();
@@ -108,35 +190,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn phone_e164_normalizes_and_validates_length() {
+    fn phone_e164_normalizes_only_with_leading_plus() {
         assert_eq!(
             normalize_phone_e164("+38 (050) 123-45-67"),
             Some("+380501234567".to_string())
         );
         assert_eq!(
-            normalize_phone_e164("380501234567"),
-            Some("+380501234567".to_string())
+            normalize_phone_e164("+1 (312) 555-0123"),
+            Some("+13125550123".to_string())
         );
         assert_eq!(
-            normalize_phone_e164("1234567"),
+            normalize_phone_e164("+1234567"),
             Some("+1234567".to_string())
         );
         assert_eq!(
-            normalize_phone_e164("123456789012345"),
+            normalize_phone_e164("+123456789012345"),
             Some("+123456789012345".to_string())
         );
-        assert_eq!(normalize_phone_e164("123456"), None);
-        assert_eq!(normalize_phone_e164("1234567890123456"), None);
+        assert_eq!(normalize_phone_e164("(312) 555-0123"), None);
+        assert_eq!(normalize_phone_e164("380501234567"), None);
+        assert_eq!(normalize_phone_e164("1234567"), None);
+        assert_eq!(normalize_phone_e164("+123456"), None);
+        assert_eq!(normalize_phone_e164("+1234567890123456"), None);
         assert_eq!(normalize_phone_e164(""), None);
     }
 
     #[test]
-    fn price_normalizes_and_rejects_non_finite_values() {
+    fn price_normalizes_and_detects_ambiguous_commas() {
         assert_eq!(normalize_price(&serde_json::json!(0)), Some(0.0));
         assert_eq!(normalize_price(&serde_json::json!("0.00")), Some(0.0));
         assert_eq!(
             normalize_price(&serde_json::json!("1 299,50")),
             Some(1299.5)
+        );
+        assert_eq!(
+            normalize_price(&serde_json::json!("1,299.00")),
+            Some(1299.0)
+        );
+        assert_eq!(
+            normalize_price(&serde_json::json!("1.299,50")),
+            Some(1299.5)
+        );
+        assert_eq!(
+            parse_price(&serde_json::json!("1,299")),
+            PriceParseResult::Ambiguous
+        );
+        assert_eq!(normalize_price(&serde_json::json!("1,299")), None);
+        assert_eq!(
+            parse_price(&serde_json::json!("1,299,000")),
+            PriceParseResult::Valid(1_299_000.0)
         );
         assert_eq!(normalize_price(&serde_json::json!(-5)), Some(-5.0));
         assert_eq!(normalize_price(&serde_json::json!("NaN")), None);
@@ -168,6 +270,9 @@ mod tests {
             normalize_date_iso8601("2026-12-11T14:30:00+02:00"),
             Some("2026-12-11T14:30:00+02:00".to_string())
         );
+        assert_eq!(normalize_date_iso8601("2026-13-11"), None);
+        assert_eq!(normalize_date_iso8601("2026-00-11"), None);
+        assert_eq!(normalize_date_iso8601("2026-12-32"), None);
         assert_eq!(normalize_date_iso8601("2026/12/11"), None);
         assert_eq!(normalize_date_iso8601("2026-12-1"), None);
         assert_eq!(normalize_date_iso8601("2026-12-11X14:00"), None);

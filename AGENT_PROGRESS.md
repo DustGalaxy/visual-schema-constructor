@@ -1,15 +1,36 @@
 # Agent Progress
 
-- **Updated**: 2026-12-30 15:07
-- **Branch / Head**: `master` (`6265d99` — `chore: add Apache License 2.0`), synced with `origin/master`, `standalone-local`, and `origin/standalone-local` (tag `v0.1.0` at `5900365`)
-- **Working Tree**: clean (only `AGENT_PROGRESS.md` updated by this checkpoint)
+- **Updated**: 2026-12-30 15:52
+- **Branch / Head**: `master` (`cd95f00` — `feat: bundle full Schema.org vocab, align Google rules, and scope WP deduplication`), pushed to `origin/master` (uncommitted local QA fixes ready to commit)
+- **Working Tree**: dirty (all 12 QA report fixes + rebuilt WASM bundles + tests)
 - **Verification**:
-  - `npm test` (`apps/web-standalone`) — passed (19/19 tests: `standalone.test.ts` 11, `userScenarios.test.ts` 8)
+  - `cargo fmt --all -- --check` — passed
+  - `cargo clippy --workspace --all-targets -- -D warnings` — passed (0 warnings)
+  - `cargo test --workspace` — passed (57/57 tests, including 10/10 `golden_tests` with 7-node QA fixture `#t1`..`#t7`)
+  - `wasm-pack build` (`apps/web-standalone/src/wasm/pkg` & `apps/web/src/wasm/pkg`) — passed
+  - `npm test` (`apps/web-standalone`) — passed (22/22 tests: `standalone.test.ts` 14, `userScenarios.test.ts` 8)
   - `npm run build` (`apps/web-standalone`) — passed (`tsc -b && vite build`)
   - `npm run arch:check` (`apps/web-standalone`) — passed (0 violations, 42 modules, 132 dependencies)
+  - `npm test` (`apps/web`) — passed (8/8 tests)
+  - `npm run build` (`apps/web`) — passed (`tsc -b && vite build`)
+  - `npm run arch:check` (`apps/web`) — passed (0 violations, 34 modules, 96 dependencies)
   - GitHub Pages deploy (`deploy-standalone-pages.yml` on `master`) — succeeded (`https://dustgalaxy.github.io/visual-schema-constructor/`, HTTP 200)
   - GitHub Release `v0.1.0` — published (`agency-schema-ops-standalone-v0.1.0.zip`)
   - GitHub License detection — `Apache License 2.0` (`apache-2.0`)
+
+## Completed in QA Fix Cycle (All 12 Issues)
+- **P0 #1 (`PHONE_NO_COUNTRY_CODE`)**: `normalize_phone_e164` now requires leading `+`; numbers without country code are kept verbatim with a `Warning` diagnostic.
+- **P0 #2 (`SANITY_AMBIGUOUS_PRICE`)**: Added `PriceParseResult`/`parse_price` handling `1,299.00`, `1.299,50`, `1,299,000`, and blocking ambiguous single-comma 3-digit strings like `1,299`.
+- **P0 #3 (`NODE_DROPPED_EMPTY`)**: Empty blocks stripped during merge now emit a `Warning` diagnostic instead of disappearing silently.
+- **P1 #4 (Nearest-ancestor rules)**: Added BFS `RuleSet::find_nearest_rule` (Rust) and `findNearestTypeRule` (both frontends) so `RoofingContractor` → `LocalBusiness`, `NewsArticle` → `Article`, without double-matching ancestors.
+- **P1 #5 (Nested object rules)**: Added `Offer` and `AggregateRating` rules to `data/rules/google-rich-results.v1.json`; `check_type_rules` now runs on nested typed objects (`Error` for `Offer`/`Rating`, `Warning` for nested entity types like `LocalBusiness`).
+- **P1 #6 (Dates & ratings sanity)**: `normalize_date_iso8601` validates month/day; invalid `datePublished`/`dateModified` emits `INVALID_DATE_FORMAT` (`Error`); `check_rating_sanity` validates finite numbers and `[worstRating=1, bestRating=5]`.
+- **P1 #8 (WP REST push safety)**: `wpDirectPush.ts` requires `content.raw` (no `rendered` fallback), checks `<script type="application/ld+json">` persisted after `POST`, and rolls back if WordPress stripped it.
+- **P1 #9 (WP plugin JSON-LD sanitization)**: Added `ASO_Security::sanitize_jsonld_script` (`json_decode` + `wp_json_encode` with `JSON_HEX_TAG | JSON_HEX_AMP`) and wired it into `class-webhook.php`, `class-hooks.php`, and `class-admin.php`.
+- **P2 #7 (`DANGLING_ID_REF`)**: Warns when an `@id` reference has no matching defined node in `@graph`.
+- **P2 #10 (Per-node `previous_prices`)**: Added `previous_prices` map to `RawLayers` (Rust + TS) and wired LKG per-node price extraction from `activeLkgJsonLd` in `useSchemaWorkspace.ts`/`App.tsx`.
+- **P2 #11 (ISO 8601 year/year-month dates)**: `validateFieldValue` allows `YYYY` / `YYYY-MM` for `foundingDate`-style fields while keeping `datePublished`/`dateModified` strict.
+- **P2 #12 (Updated Google rules)**: Marked `FAQPage` as `schema_structure` (`Schema.org` label), removed `potentialAction` from `WebSite.recommended`, and added `verified_at`/`source_url` metadata.
 
 ## Current State & Environment
 - **Live App**: [https://dustgalaxy.github.io/visual-schema-constructor/](https://dustgalaxy.github.io/visual-schema-constructor/) (auto-deployed from `master` on changes to `apps/web-standalone/**`).

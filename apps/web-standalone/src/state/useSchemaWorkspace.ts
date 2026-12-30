@@ -98,7 +98,33 @@ function resolveInitialTemplates(preset: BlueprintPreset): TemplateEntry[] {
   ];
 }
 
-export function useSchemaWorkspace(siteMode: SiteMode = 'cms') {
+function extractPricesById(doc: Record<string, unknown> | null | undefined): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!doc || !Array.isArray(doc['@graph'])) return out;
+  for (const rawNode of doc['@graph']) {
+    if (!rawNode || typeof rawNode !== 'object') continue;
+    const node = rawNode as Record<string, unknown>;
+    const id = node['@id'];
+    if (typeof id !== 'string' || !id) continue;
+    const offers = node.offers;
+    const offerList = Array.isArray(offers) ? offers : offers ? [offers] : [];
+    for (const rawOffer of offerList) {
+      if (!rawOffer || typeof rawOffer !== 'object') continue;
+      const priceVal = (rawOffer as Record<string, unknown>).price;
+      const num = typeof priceVal === 'number' ? priceVal : typeof priceVal === 'string' ? Number(priceVal) : NaN;
+      if (Number.isFinite(num) && num >= 0) {
+        out[id] = num;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+export function useSchemaWorkspace(
+  siteMode: SiteMode = 'cms',
+  activeLkgJsonLd: Record<string, unknown> | null = null,
+) {
   const initial = BLUEPRINT_PRESETS[0];
   const initialTemplates = resolveInitialTemplates(initial);
 
@@ -217,6 +243,8 @@ export function useSchemaWorkspace(siteMode: SiteMode = 'cms') {
     }
     try {
       const prevNum = previousPrice.trim() ? Number(previousPrice) : null;
+      const lkgPrices = extractPricesById(activeLkgJsonLd);
+      const hasLkgPrices = Object.keys(lkgPrices).length > 0;
       const outcome = compileAndValidate({
         global: globalDoc,
         template: templateDoc,
@@ -224,7 +252,12 @@ export function useSchemaWorkspace(siteMode: SiteMode = 'cms') {
         variables: parsedVariables,
         base_host: baseHost.trim() || null,
         is_paginated: isPaginated,
-        previous_price: prevNum !== null && !Number.isNaN(prevNum) ? prevNum : null,
+        previous_price: hasLkgPrices
+          ? null
+          : prevNum !== null && !Number.isNaN(prevNum)
+            ? prevNum
+            : null,
+        previous_prices: hasLkgPrices ? lkgPrices : undefined,
       });
       return { compileOutcome: outcome, compileError: null };
     } catch (err) {
@@ -242,6 +275,7 @@ export function useSchemaWorkspace(siteMode: SiteMode = 'cms') {
     baseHost,
     isPaginated,
     previousPrice,
+    activeLkgJsonLd,
   ]);
 
   const parentDocs = useMemo(() => {

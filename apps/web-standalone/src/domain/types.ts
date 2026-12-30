@@ -26,6 +26,7 @@ export interface RawLayers {
   base_host: string | null;
   is_paginated: boolean;
   previous_price: number | null;
+  previous_prices?: Record<string, number>;
 }
 
 export type Severity = 'error' | 'warning';
@@ -77,6 +78,9 @@ export interface SchemaVocab {
 }
 
 export interface TypeRule {
+  kind?: 'rich_results' | 'schema_structure';
+  verified_at?: string;
+  source_url?: string;
   required: string[];
   required_any_of?: string[][];
   recommended: string[];

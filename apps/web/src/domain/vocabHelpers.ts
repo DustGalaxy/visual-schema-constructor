@@ -54,6 +54,34 @@ function collectAncestors(schemaType: string, vocab: SchemaVocab): Set<string> {
   return result;
 }
 
+export function findNearestTypeRule(
+  schemaType: string | undefined,
+  vocab: SchemaVocab | null,
+  rules: RuleSet | null,
+): RuleSet['types'][string] | undefined {
+  if (!schemaType || !rules) return undefined;
+  const direct = rules.types[schemaType];
+  if (direct) return direct;
+  if (!vocab) return undefined;
+
+  const visited = new Set<string>([schemaType]);
+  const queue: string[] = [...(vocab.types[schemaType]?.parents ?? [])];
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    if (visited.has(curr)) continue;
+    visited.add(curr);
+    const rule = rules.types[curr];
+    if (rule) return rule;
+    const def = vocab.types[curr];
+    if (def) {
+      for (const parent of def.parents) {
+        if (!visited.has(parent)) queue.push(parent);
+      }
+    }
+  }
+  return undefined;
+}
+
 export function getPropertiesForType(
   schemaType: string | undefined,
   vocab: SchemaVocab | null,
@@ -64,7 +92,7 @@ export function getPropertiesForType(
 
   const existing = new Set(existingKeys);
   const ancestors = collectAncestors(schemaType, vocab);
-  const typeRule = rules?.types[schemaType];
+  const typeRule = findNearestTypeRule(schemaType, vocab, rules);
   const requiredSet = new Set(typeRule?.required ?? []);
   for (const group of typeRule?.required_any_of ?? []) {
     if (group.length > 0 && !group.some((field) => existing.has(field))) {

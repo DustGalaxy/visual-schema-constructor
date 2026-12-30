@@ -31,6 +31,7 @@ import {
 } from '../domain/types';
 import {
   buildDiscoveryVariableGroups,
+  findNearestTypeRule,
   getPropertiesForType,
   lookupCompiledFieldValue,
   type ArrayVariableInfo,
@@ -270,7 +271,7 @@ function BlockContent({
     [fieldsMap],
   );
 
-  const typeRule = schemaType && rules ? rules.types[schemaType] : undefined;
+  const typeRule = findNearestTypeRule(schemaType, vocab, rules);
   const requiredSet = new Set(typeRule?.required ?? []);
   const recommendedSet = new Set(typeRule?.recommended ?? []);
   const nestedSuggestions = useMemo(() => getNestedBlockSuggestions(schemaType), [schemaType]);

@@ -127,7 +127,11 @@ final class ASO_Hooks
             $canonical_url = (string) ($payload['canonical_url'] ?? '');
 
             if ($source_id !== '' && $rendered_script !== '' && $sha256 !== '') {
-                $this->storage->upsert($source_id, $canonical_url, $version, $sha256, $rendered_script);
+                $safe_script = ASO_Security::sanitize_jsonld_script($rendered_script);
+                if ($safe_script === null) {
+                    continue;
+                }
+                $this->storage->upsert($source_id, $canonical_url, $version, $sha256, $safe_script);
                 $this->purger->purge_source($source_id, $canonical_url);
             }
         }

@@ -1,8 +1,10 @@
-use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+
+use serde_json::{Map, Value};
 
 use crate::domain::{Diagnostic, GateLayer, GateStatus, RuleSet, SchemaVocab, Severity};
 use crate::merge::MergedGraph;
-use crate::normalize::normalize_price;
+use crate::normalize::{parse_price, PriceParseResult};
 
 /// Typestate stage 3: graph that passed Schema Core, Rich Results, and Security/Sanity gates
 /// (either `Pass` or `Warning`, never `Error`).
@@ -43,9 +45,15 @@ pub enum ValidationOutcome {
 impl MergedGraph {
     /// Transitions `MergedGraph` -> `ValidationOutcome` (`ValidatedGraph` or `Blocked`).
     pub fn validate(self, vocab: &SchemaVocab, rules: &RuleSet) -> ValidationOutcome {
-        let (doc, compile_diags, previous_price) = self.into_parts();
-        let (status, diagnostics) =
-            validate_graph(&doc, vocab, rules, previous_price, compile_diags);
+        let (doc, compile_diags, previous_price, previous_prices) = self.into_parts_with_prices();
+        let (status, diagnostics) = validate_graph(
+            &doc,
+            vocab,
+            rules,
+            previous_price,
+            &previous_prices,
+            compile_diags,
+        );
         match status {
             GateStatus::Error => ValidationOutcome::Blocked {
                 compiled_jsonld: doc,
@@ -65,6 +73,7 @@ fn validate_graph(
     vocab: &SchemaVocab,
     rules: &RuleSet,
     previous_price: Option<f64>,
+    previous_prices: &HashMap<String, f64>,
     extra_diagnostics: Vec<Diagnostic>,
 ) -> (GateStatus, Vec<Diagnostic>) {
     let mut diagnostics = extra_diagnostics;
@@ -74,6 +83,11 @@ fn validate_graph(
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
+
+    let mut defined_ids: HashSet<String> = HashSet::new();
+    for node in nodes {
+        collect_defined_ids(node, &mut defined_ids);
+    }
 
     for node in nodes {
         let Some(obj) = node.as_object() else {
@@ -134,113 +148,308 @@ fn validate_graph(
                         message: format!("Property '{key}' is not allowed for @type {:?}", types),
                     });
                 }
-                validate_nested_object(val, vocab, &node_id, &mut diagnostics);
+                validate_nested_object(
+                    val,
+                    vocab,
+                    rules,
+                    &node_id,
+                    Some(key.as_str()),
+                    &defined_ids,
+                    &mut diagnostics,
+                );
             }
         }
 
-        for ty in &types {
-            if let Some(rule) = rules.types.get(ty) {
-                for req in &rule.required {
-                    if !obj.contains_key(req) {
-                        diagnostics.push(Diagnostic {
-                            layer: GateLayer::RichResults,
-                            severity: Severity::Error,
-                            code: "RR_MISSING_REQUIRED".to_string(),
-                            node_id: node_id.clone(),
-                            field: Some(req.clone()),
-                            message: format!(
-                                "Google Rich Results requires '{req}' for type '{ty}'"
-                            ),
-                        });
-                    }
-                }
-                for group in &rule.required_any_of {
-                    if !group.is_empty() && !group.iter().any(|field| obj.contains_key(field)) {
-                        diagnostics.push(Diagnostic {
-                            layer: GateLayer::RichResults,
-                            severity: Severity::Error,
-                            code: "RR_MISSING_REQUIRED".to_string(),
-                            node_id: node_id.clone(),
-                            field: group.first().cloned(),
-                            message: format!(
-                                "Google Rich Results requires at least one of [{}] for type '{ty}'",
-                                group.join(", ")
-                            ),
-                        });
-                    }
-                }
-                for rec in &rule.recommended {
-                    if !obj.contains_key(rec) {
-                        diagnostics.push(Diagnostic {
-                            layer: GateLayer::RichResults,
-                            severity: Severity::Warning,
-                            code: "RR_MISSING_RECOMMENDED".to_string(),
-                            node_id: node_id.clone(),
-                            field: Some(rec.clone()),
-                            message: format!(
-                                "Google Rich Results recommends '{rec}' for type '{ty}'"
-                            ),
-                        });
-                    }
-                }
-            }
-        }
+        check_type_rules(obj, &types, vocab, rules, &node_id, false, &mut diagnostics);
 
-        check_price_sanity(node, &node_id, previous_price, &mut diagnostics);
+        let node_prev_price = if !previous_prices.is_empty() {
+            node_id
+                .as_deref()
+                .and_then(|id| previous_prices.get(id).copied())
+        } else {
+            previous_price
+        };
+        check_price_sanity(node, &node_id, node_prev_price, &mut diagnostics);
+        check_rating_sanity(node, vocab, &node_id, &mut diagnostics);
     }
 
     (compute_status(&diagnostics), diagnostics)
 }
 
+fn collect_defined_ids(val: &Value, out: &mut HashSet<String>) {
+    match val {
+        Value::Object(obj) => {
+            if let Some(id) = obj.get("@id").and_then(Value::as_str) {
+                if obj.contains_key("@type") {
+                    out.insert(id.to_string());
+                }
+            }
+            for child in obj.values() {
+                collect_defined_ids(child, out);
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                collect_defined_ids(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn is_strict_nested_rule_type(ty: &str, vocab: &SchemaVocab) -> bool {
+    vocab.is_subtype_of(ty, "Offer") || vocab.is_subtype_of(ty, "Rating")
+}
+
+fn check_type_rules(
+    obj: &Map<String, Value>,
+    types: &[String],
+    vocab: &SchemaVocab,
+    rules: &RuleSet,
+    node_id: &Option<String>,
+    is_nested: bool,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut matched_rule_keys: HashSet<&str> = HashSet::new();
+
+    for ty in types {
+        let Some((rule_key, rule)) = rules.find_nearest_rule(ty, vocab) else {
+            continue;
+        };
+        if !matched_rule_keys.insert(rule_key) {
+            continue;
+        }
+
+        let is_structure = rule.kind == "schema_structure";
+        let layer = if is_structure {
+            GateLayer::SchemaCore
+        } else {
+            GateLayer::RichResults
+        };
+        let label = if is_structure {
+            "Schema.org"
+        } else {
+            "Google Rich Results"
+        };
+
+        let required_severity = if is_nested && !is_strict_nested_rule_type(ty, vocab) {
+            Severity::Warning
+        } else {
+            Severity::Error
+        };
+
+        for req in &rule.required {
+            if !obj.contains_key(req) {
+                let message = if is_nested {
+                    format!("{label} recommends '{req}' for nested type '{ty}'")
+                } else {
+                    format!("{label} requires '{req}' for type '{ty}'")
+                };
+                diagnostics.push(Diagnostic {
+                    layer,
+                    severity: required_severity,
+                    code: "RR_MISSING_REQUIRED".to_string(),
+                    node_id: node_id.clone(),
+                    field: Some(req.clone()),
+                    message,
+                });
+            }
+        }
+
+        for group in &rule.required_any_of {
+            if !group.is_empty() && !group.iter().any(|field| obj.contains_key(field)) {
+                let message = if is_nested && required_severity == Severity::Warning {
+                    format!(
+                        "{label} recommends at least one of [{}] for nested type '{ty}'",
+                        group.join(", ")
+                    )
+                } else {
+                    format!(
+                        "{label} requires at least one of [{}] for type '{ty}'",
+                        group.join(", ")
+                    )
+                };
+                diagnostics.push(Diagnostic {
+                    layer,
+                    severity: required_severity,
+                    code: "RR_MISSING_REQUIRED".to_string(),
+                    node_id: node_id.clone(),
+                    field: group.first().cloned(),
+                    message,
+                });
+            }
+        }
+
+        for rec in &rule.recommended {
+            if !obj.contains_key(rec) {
+                diagnostics.push(Diagnostic {
+                    layer,
+                    severity: Severity::Warning,
+                    code: "RR_MISSING_RECOMMENDED".to_string(),
+                    node_id: node_id.clone(),
+                    field: Some(rec.clone()),
+                    message: format!("{label} recommends '{rec}' for type '{ty}'"),
+                });
+            }
+        }
+    }
+}
+
 fn validate_nested_object(
     val: &Value,
     vocab: &SchemaVocab,
+    rules: &RuleSet,
     parent_node_id: &Option<String>,
+    parent_field: Option<&str>,
+    defined_ids: &HashSet<String>,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     match val {
         Value::Array(arr) => {
             for item in arr {
-                validate_nested_object(item, vocab, parent_node_id, diagnostics);
+                validate_nested_object(
+                    item,
+                    vocab,
+                    rules,
+                    parent_node_id,
+                    parent_field,
+                    defined_ids,
+                    diagnostics,
+                );
             }
         }
         Value::Object(obj) => {
             let types = extract_types(obj.get("@type"));
-            if !types.is_empty() {
-                for ty in &types {
-                    if !vocab.is_known_type(ty) {
+            if types.is_empty() {
+                if let Some(ref_id) = obj.get("@id").and_then(Value::as_str) {
+                    if !defined_ids.contains(ref_id) {
                         diagnostics.push(Diagnostic {
                             layer: GateLayer::SchemaCore,
-                            severity: Severity::Error,
-                            code: "UNKNOWN_TYPE".to_string(),
+                            severity: Severity::Warning,
+                            code: "DANGLING_ID_REF".to_string(),
                             node_id: parent_node_id.clone(),
-                            field: Some("@type".to_string()),
-                            message: format!("Unknown nested schema.org type '{ty}'"),
-                        });
-                    }
-                }
-                for (key, child) in obj {
-                    if key.starts_with('@') {
-                        continue;
-                    }
-                    let allowed = types
-                        .iter()
-                        .any(|ty| vocab.is_property_allowed_for_type(key, ty));
-                    if !allowed {
-                        diagnostics.push(Diagnostic {
-                            layer: GateLayer::SchemaCore,
-                            severity: Severity::Error,
-                            code: "DISALLOWED_PROPERTY".to_string(),
-                            node_id: parent_node_id.clone(),
-                            field: Some(key.clone()),
+                            field: parent_field.map(ToString::to_string),
                             message: format!(
-                                "Nested property '{key}' is not allowed for @type {:?}",
-                                types
+                                "Reference to @id '{ref_id}' has no matching node in @graph"
                             ),
                         });
                     }
-                    validate_nested_object(child, vocab, parent_node_id, diagnostics);
                 }
+                return;
+            }
+
+            for ty in &types {
+                if !vocab.is_known_type(ty) {
+                    diagnostics.push(Diagnostic {
+                        layer: GateLayer::SchemaCore,
+                        severity: Severity::Error,
+                        code: "UNKNOWN_TYPE".to_string(),
+                        node_id: parent_node_id.clone(),
+                        field: Some("@type".to_string()),
+                        message: format!("Unknown nested schema.org type '{ty}'"),
+                    });
+                }
+            }
+            for (key, child) in obj {
+                if key.starts_with('@') {
+                    continue;
+                }
+                let allowed = types
+                    .iter()
+                    .any(|ty| vocab.is_property_allowed_for_type(key, ty));
+                if !allowed {
+                    diagnostics.push(Diagnostic {
+                        layer: GateLayer::SchemaCore,
+                        severity: Severity::Error,
+                        code: "DISALLOWED_PROPERTY".to_string(),
+                        node_id: parent_node_id.clone(),
+                        field: Some(key.clone()),
+                        message: format!(
+                            "Nested property '{key}' is not allowed for @type {:?}",
+                            types
+                        ),
+                    });
+                }
+                validate_nested_object(
+                    child,
+                    vocab,
+                    rules,
+                    parent_node_id,
+                    Some(key.as_str()),
+                    defined_ids,
+                    diagnostics,
+                );
+            }
+
+            check_type_rules(obj, &types, vocab, rules, parent_node_id, true, diagnostics);
+        }
+        _ => {}
+    }
+}
+
+fn parse_finite_number(val: &Value) -> Option<f64> {
+    match val {
+        Value::Number(n) => n.as_f64().filter(|p| p.is_finite()),
+        Value::String(s) => s.trim().parse::<f64>().ok().filter(|p| p.is_finite()),
+        _ => None,
+    }
+}
+
+fn check_rating_sanity(
+    val: &Value,
+    vocab: &SchemaVocab,
+    node_id: &Option<String>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    match val {
+        Value::Object(obj) => {
+            let types = extract_types(obj.get("@type"));
+            let is_rating = types.iter().any(|ty| vocab.is_subtype_of(ty, "Rating"));
+            if is_rating {
+                if let Some(rv_val) = obj.get("ratingValue") {
+                    match parse_finite_number(rv_val) {
+                        None => {
+                            diagnostics.push(Diagnostic {
+                                layer: GateLayer::SecuritySanity,
+                                severity: Severity::Error,
+                                code: "SANITY_INVALID_RATING".to_string(),
+                                node_id: node_id.clone(),
+                                field: Some("ratingValue".to_string()),
+                                message: "ratingValue must be a valid finite number".to_string(),
+                            });
+                        }
+                        Some(rv) => {
+                            let worst = obj
+                                .get("worstRating")
+                                .and_then(parse_finite_number)
+                                .unwrap_or(1.0);
+                            let best = obj
+                                .get("bestRating")
+                                .and_then(parse_finite_number)
+                                .unwrap_or(5.0);
+                            if rv < worst || rv > best {
+                                diagnostics.push(Diagnostic {
+                                    layer: GateLayer::SecuritySanity,
+                                    severity: Severity::Error,
+                                    code: "SANITY_RATING_OUT_OF_RANGE".to_string(),
+                                    node_id: node_id.clone(),
+                                    field: Some("ratingValue".to_string()),
+                                    message: format!(
+                                        "ratingValue {rv} is outside scale [{worst}, {best}]; set bestRating/worstRating if using a custom scale"
+                                    ),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            for child in obj.values() {
+                check_rating_sanity(child, vocab, node_id, diagnostics);
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                check_rating_sanity(item, vocab, node_id, diagnostics);
             }
         }
         _ => {}
@@ -268,8 +477,18 @@ fn check_price_sanity(
     match val {
         Value::Object(obj) => {
             if let Some(price_val) = obj.get("price") {
-                match normalize_price(price_val) {
-                    Some(p) if p < 0.0 => {
+                match parse_price(price_val) {
+                    PriceParseResult::Ambiguous => {
+                        diagnostics.push(Diagnostic {
+                            layer: GateLayer::SecuritySanity,
+                            severity: Severity::Error,
+                            code: "SANITY_AMBIGUOUS_PRICE".to_string(),
+                            node_id: node_id.clone(),
+                            field: Some("price".to_string()),
+                            message: "Ambiguous price format (single comma with 3 digits); use dot decimal format like 1299.00".to_string(),
+                        });
+                    }
+                    PriceParseResult::Valid(p) if p < 0.0 => {
                         diagnostics.push(Diagnostic {
                             layer: GateLayer::SecuritySanity,
                             severity: Severity::Error,
@@ -279,7 +498,7 @@ fn check_price_sanity(
                             message: format!("Price must be >= 0, got {p}"),
                         });
                     }
-                    Some(p) => {
+                    PriceParseResult::Valid(p) => {
                         if let Some(prev) = previous_price {
                             if prev > 0.0 && (p < prev * 0.5 || p > prev * 3.0) {
                                 diagnostics.push(Diagnostic {
@@ -295,7 +514,7 @@ fn check_price_sanity(
                             }
                         }
                     }
-                    None => {
+                    PriceParseResult::Invalid => {
                         diagnostics.push(Diagnostic {
                             layer: GateLayer::SecuritySanity,
                             severity: Severity::Error,
@@ -350,6 +569,7 @@ mod tests {
             base_host: None,
             is_paginated: false,
             previous_price: prev_price,
+            previous_prices: HashMap::new(),
         })
         .merge()
         .validate(
@@ -520,6 +740,7 @@ mod tests {
                 base_host: None,
                 is_paginated: false,
                 previous_price: None,
+                previous_prices: HashMap::new(),
             })
             .merge()
             .validate(vocab, &rules)
@@ -662,6 +883,7 @@ mod tests {
             base_host: None,
             is_paginated: false,
             previous_price: None,
+            previous_prices: HashMap::new(),
         })
         .merge()
         .validate(vocab, &RuleSet::mvp_default().unwrap());
@@ -669,8 +891,13 @@ mod tests {
         let ValidationOutcome::Passed(vg) = outcome else {
             unreachable!("GeneralContractor with hours, areaServed, and review must pass");
         };
-        assert_eq!(vg.status(), GateStatus::Pass);
-        assert!(vg.diagnostics().is_empty(), "{:?}", vg.diagnostics());
+        assert!(
+            vg.diagnostics()
+                .iter()
+                .all(|d| d.severity != Severity::Error),
+            "{:?}",
+            vg.diagnostics()
+        );
     }
 
     #[test]
@@ -704,13 +931,19 @@ mod tests {
         else {
             unreachable!("expected Passed");
         };
-        assert_eq!(ok_low.status(), GateStatus::Pass);
+        assert!(!ok_low
+            .diagnostics()
+            .iter()
+            .any(|d| d.code == "SANITY_PRICE_ANOMALY"));
 
         let ValidationOutcome::Passed(ok_high) = validate_doc(make_product(300.0), Some(100.0))
         else {
             unreachable!("expected Passed");
         };
-        assert_eq!(ok_high.status(), GateStatus::Pass);
+        assert!(!ok_high
+            .diagnostics()
+            .iter()
+            .any(|d| d.code == "SANITY_PRICE_ANOMALY"));
 
         // Outside boundaries: 49.0 and 301.0 SHOULD trigger SANITY_PRICE_ANOMALY warning
         let ValidationOutcome::Passed(warn_low) = validate_doc(make_product(49.0), Some(100.0))

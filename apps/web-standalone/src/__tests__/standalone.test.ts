@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildLayerBlockTree,
   updateBlockMeta,
@@ -22,10 +22,11 @@ import {
 } from '../domain/variablesModel';
 import {
   extractVariableKeys,
+  findNearestTypeRule,
   getPropertiesForType,
   validateFieldValue,
 } from '../domain/vocabHelpers';
-import { signWebhookHmacSha256 } from '../engine/wpDirectPush';
+import { pushViaWpRestApi, signWebhookHmacSha256 } from '../engine/wpDirectPush';
 
 describe('Standalone Local-First Domain & Direct WP Push', () => {
   it('round-trips a portable .schemaops.json project file cleanly without credentials', () => {
@@ -400,5 +401,95 @@ describe('Standalone Local-First Domain & Direct WP Push', () => {
     const satisfiedByReview = getPropertiesForType('Product', vocab, rules, ['name', 'review']);
     expect(satisfiedByReview.find((p) => p.name === 'offers')?.group).toBe('optional');
     expect(satisfiedByReview.find((p) => p.name === 'aggregateRating')?.group).toBe('recommended');
+  });
+
+  it('resolves nearest ancestor rule for subtypes and allows year-only foundingDate', () => {
+    const vocab = {
+      version: 'test',
+      types: {
+        Thing: { parents: [], description: '' },
+        Organization: { parents: ['Thing'], description: '' },
+        LocalBusiness: { parents: ['Organization'], description: '' },
+        RoofingContractor: { parents: ['LocalBusiness'], description: '' },
+      },
+      properties: {},
+    };
+    const rules = {
+      version: '1.2.0',
+      types: {
+        Organization: { required: [], recommended: ['logo'] },
+        LocalBusiness: { required: ['name', 'address'], recommended: ['telephone'] },
+      },
+    };
+
+    expect(findNearestTypeRule('RoofingContractor', vocab, rules)?.required).toEqual([
+      'name',
+      'address',
+    ]);
+    expect(findNearestTypeRule('LocalBusiness', vocab, rules)?.required).toEqual([
+      'name',
+      'address',
+    ]);
+    expect(validateFieldValue('foundingDate', '1990', ['Date'])).toBeNull();
+    expect(validateFieldValue('foundingDate', '1990-05', ['Date'])).toBeNull();
+    expect(validateFieldValue('datePublished', '1990', ['Date'])).toBe(
+      'Ожидается дата в формате YYYY-MM-DD',
+    );
+  });
+
+  it('aborts WP REST push when content.raw is missing and rolls back if script is stripped', async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ content: { rendered: '<p>HTML only</p>' } }),
+      }) as unknown as typeof fetch;
+
+      const missingRaw = await pushViaWpRestApi({
+        siteUrl: 'https://example.com',
+        username: 'admin',
+        appPassword: 'secret',
+        postType: 'pages',
+        postId: '10',
+        renderedScript: '<script type="application/ld+json">{}</script>',
+      });
+      expect(missingRaw.ok).toBe(false);
+      expect(missingRaw.message).toContain('content.raw');
+
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: async () => ({ content: { raw: 'Original raw content' } }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: async () => ({ content: { raw: 'Original raw content {}' } }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: async () => ({ content: { raw: 'Original raw content' } }),
+        });
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+      const stripped = await pushViaWpRestApi({
+        siteUrl: 'https://example.com',
+        username: 'admin',
+        appPassword: 'secret',
+        postType: 'pages',
+        postId: '10',
+        renderedScript: '<script type="application/ld+json">{"@type":"WebPage"}</script>',
+      });
+      expect(stripped.ok).toBe(false);
+      expect(stripped.message).toContain('unfiltered_html');
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(JSON.parse(fetchMock.mock.calls[2][1].body).content).toBe('Original raw content');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

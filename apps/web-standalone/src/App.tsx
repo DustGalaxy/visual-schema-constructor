@@ -27,7 +27,17 @@ import { useTypographySettings } from './state/useTypographySettings';
 export function App() {
   const localProjects = useLocalProjects();
   const siteMode: SiteMode = localProjects.activeProject?.siteMode ?? 'cms';
-  const { state, actions } = useSchemaWorkspace(siteMode);
+  const activeLkgJsonLd = useMemo(() => {
+    const project = localProjects.activeProject;
+    if (!project) return null;
+    const snap =
+      project.snapshots.find((s) => s.id === project.activeLkgSnapshotId) ??
+      project.snapshots[0];
+    return snap && snap.compiled_jsonld && typeof snap.compiled_jsonld === 'object'
+      ? (snap.compiled_jsonld as Record<string, unknown>)
+      : null;
+  }, [localProjects.activeProject]);
+  const { state, actions } = useSchemaWorkspace(siteMode, activeLkgJsonLd);
   const wpSession = useEphemeralWpSession();
   const { resolvedScheme, monacoTheme, toggleColorScheme } = useColorScheme();
   const typography = useTypographySettings();

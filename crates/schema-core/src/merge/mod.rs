@@ -1,12 +1,14 @@
 mod expr;
 
+use std::collections::HashMap;
+
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
 
 use crate::domain::{AllowedHost, Diagnostic, GateLayer, GraphDocument, RawLayers, Severity};
 use crate::normalize::{
-    normalize_currency_iso4217, normalize_date_iso8601, normalize_phone_e164, normalize_price,
-    normalize_url_with_base,
+    normalize_currency_iso4217, normalize_date_iso8601, normalize_phone_e164,
+    normalize_url_with_base, parse_price, PriceParseResult,
 };
 
 use self::expr::{is_truthy, lookup, resolve_string};
@@ -26,6 +28,7 @@ pub struct MergedGraph {
     compiled_jsonld: Value,
     compile_diagnostics: Vec<Diagnostic>,
     previous_price: Option<f64>,
+    previous_prices: HashMap<String, f64>,
 }
 
 impl MergedGraph {
@@ -41,11 +44,26 @@ impl MergedGraph {
         self.previous_price
     }
 
+    pub fn previous_prices(&self) -> &HashMap<String, f64> {
+        &self.previous_prices
+    }
+
     pub fn into_parts(self) -> (Value, Vec<Diagnostic>, Option<f64>) {
         (
             self.compiled_jsonld,
             self.compile_diagnostics,
             self.previous_price,
+        )
+    }
+
+    pub fn into_parts_with_prices(
+        self,
+    ) -> (Value, Vec<Diagnostic>, Option<f64>, HashMap<String, f64>) {
+        (
+            self.compiled_jsonld,
+            self.compile_diagnostics,
+            self.previous_price,
+            self.previous_prices,
         )
     }
 }
@@ -125,6 +143,25 @@ pub fn merge_layers_raw(input: RawLayers) -> MergedGraph {
 
         let has_payload_fields = compiled_node.keys().any(|k| !k.starts_with('@'));
         if !has_payload_fields {
+            let dropped_id = compiled_node
+                .get("@id")
+                .and_then(Value::as_str)
+                .unwrap_or(&node.id)
+                .to_string();
+            let dropped_type = compiled_node
+                .get("@type")
+                .map(|t| t.to_string())
+                .unwrap_or_else(|| "Unknown".to_string());
+            diagnostics.push(Diagnostic {
+                layer: GateLayer::SchemaCore,
+                severity: Severity::Warning,
+                code: "NODE_DROPPED_EMPTY".to_string(),
+                node_id: Some(dropped_id),
+                field: None,
+                message: format!(
+                    "Block ({dropped_type}) has no populated fields and was omitted from the compiled output"
+                ),
+            });
             continue;
         }
 
@@ -157,6 +194,7 @@ pub fn merge_layers_raw(input: RawLayers) -> MergedGraph {
         compiled_jsonld: Value::Object(root),
         compile_diagnostics: diagnostics,
         previous_price: input.previous_price,
+        previous_prices: input.previous_prices,
     }
 }
 
@@ -311,7 +349,13 @@ fn eval_value(
         Value::Number(n) => Some(Value::Number(n.clone())),
         Value::String(s) => {
             let resolved = resolve_string(s, vars)?;
-            Some(normalize_field_value(field_name, resolved, base_host))
+            Some(normalize_field_value(
+                field_name,
+                resolved,
+                base_host,
+                node_id,
+                diagnostics,
+            ))
         }
         Value::Array(arr) => {
             let mut out = Vec::new();
@@ -444,6 +488,8 @@ fn normalize_field_value(
     field_name: Option<&str>,
     val: Value,
     base_host: Option<&AllowedHost>,
+    node_id: Option<&str>,
+    diagnostics: &mut Vec<Diagnostic>,
 ) -> Value {
     let Some(name) = field_name else {
         return val;
@@ -452,14 +498,30 @@ fn normalize_field_value(
     match name {
         "telephone" => {
             if let Value::String(ref s) = val {
-                if let Some(e164) = normalize_phone_e164(s) {
-                    return Value::String(e164);
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    if trimmed.starts_with('+') {
+                        if let Some(e164) = normalize_phone_e164(trimmed) {
+                            return Value::String(e164);
+                        }
+                    } else {
+                        diagnostics.push(Diagnostic {
+                            layer: GateLayer::SecuritySanity,
+                            severity: Severity::Warning,
+                            code: "PHONE_NO_COUNTRY_CODE".to_string(),
+                            node_id: node_id.map(ToString::to_string),
+                            field: Some("telephone".to_string()),
+                            message: format!(
+                                "Telephone '{trimmed}' has no country code ('+'); kept original value"
+                            ),
+                        });
+                    }
                 }
             }
             val
         }
         "price" => {
-            if let Some(p) = normalize_price(&val) {
+            if let PriceParseResult::Valid(p) = parse_price(&val) {
                 if let Some(num) = serde_json::Number::from_f64(p) {
                     return Value::Number(num);
                 }
@@ -476,8 +538,20 @@ fn normalize_field_value(
         }
         "datePublished" | "dateModified" => {
             if let Value::String(ref s) = val {
-                if let Some(iso) = normalize_date_iso8601(s) {
-                    return Value::String(iso);
+                if !s.trim().is_empty() {
+                    if let Some(iso) = normalize_date_iso8601(s) {
+                        return Value::String(iso);
+                    }
+                    diagnostics.push(Diagnostic {
+                        layer: GateLayer::SchemaCore,
+                        severity: Severity::Error,
+                        code: "INVALID_DATE_FORMAT".to_string(),
+                        node_id: node_id.map(ToString::to_string),
+                        field: Some(name.to_string()),
+                        message: format!(
+                            "Invalid ISO 8601 date '{s}' for '{name}'; expected YYYY-MM-DD"
+                        ),
+                    });
                 }
             }
             val
@@ -540,6 +614,7 @@ mod tests {
             base_host: Some(AllowedHost::try_new("example.com").unwrap()),
             is_paginated: false,
             previous_price: Some(123.45),
+            previous_prices: HashMap::new(),
         })
         .merge();
 
@@ -654,6 +729,7 @@ mod tests {
             base_host: None,
             is_paginated: false,
             previous_price: None,
+            previous_prices: HashMap::new(),
         })
         .merge();
 
@@ -672,7 +748,17 @@ mod tests {
         assert_eq!(steps.len(), 2);
         assert_eq!(steps[0]["position"], 1);
         assert_eq!(steps[1]["position"], 2);
-        assert_eq!(merged.compile_diagnostics().len(), 1);
+        let diag_codes: Vec<&str> = merged
+            .compile_diagnostics()
+            .iter()
+            .map(|d| d.code.as_str())
+            .collect();
+        assert_eq!(diag_codes.len(), 2, "{diag_codes:?}");
+        assert!(
+            diag_codes.contains(&"REPEAT_INVALID_ITEM"),
+            "{diag_codes:?}"
+        );
+        assert!(diag_codes.contains(&"NODE_DROPPED_EMPTY"), "{diag_codes:?}");
     }
 
     #[test]
@@ -708,6 +794,7 @@ mod tests {
             base_host: Some(AllowedHost::try_new("shop.example.com").unwrap()),
             is_paginated: false,
             previous_price: None,
+            previous_prices: HashMap::new(),
         })
         .merge();
 

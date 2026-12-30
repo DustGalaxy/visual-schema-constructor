@@ -1,6 +1,6 @@
 use schema_core::{
     compile_and_validate, normalize_url_with_base, AllowedHost, CompileOutcome, GateStatus,
-    GraphDocument, LocaleCode, RawLayers, RuleSet, SchemaVocab, SourceId,
+    GraphDocument, LocaleCode, RawLayers, RuleSet, SchemaVocab, Severity, SourceId,
 };
 use serde_json::{json, Map, Value};
 
@@ -126,6 +126,7 @@ fn test_three_level_merge_unset_disable_and_array_merge() {
         base_host: Some(AllowedHost::try_new("example.com").unwrap()),
         is_paginated: false,
         previous_price: None,
+        previous_prices: std::collections::HashMap::new(),
     };
 
     let out = expect_emitted(
@@ -187,6 +188,7 @@ fn test_variable_fallback_chains_and_nested_lookup() {
         base_host: Some(AllowedHost::try_new("example.com").unwrap()),
         is_paginated: false,
         previous_price: None,
+        previous_prices: std::collections::HashMap::new(),
     };
 
     let out = expect_emitted(
@@ -251,6 +253,7 @@ fn test_repeat_faq_items_and_on_invalid_policies() {
                 base_host: None,
                 is_paginated: false,
                 previous_price: None,
+                previous_prices: std::collections::HashMap::new(),
             },
             &vocab,
             &rules,
@@ -276,6 +279,7 @@ fn test_repeat_faq_items_and_on_invalid_policies() {
                 base_host: None,
                 is_paginated: false,
                 previous_price: None,
+                previous_prices: std::collections::HashMap::new(),
             },
             &vocab,
             &rules,
@@ -306,6 +310,7 @@ fn test_repeat_faq_items_and_on_invalid_policies() {
             base_host: None,
             is_paginated: false,
             previous_price: None,
+            previous_prices: std::collections::HashMap::new(),
         },
         &vocab,
         &rules,
@@ -359,6 +364,7 @@ fn test_pagination_strips_hidden_rich_blocks() {
                 base_host: None,
                 is_paginated: true,
                 previous_price: None,
+                previous_prices: std::collections::HashMap::new(),
             },
             &SchemaVocab::minimal_builtin(),
             &RuleSet::mvp_default().unwrap(),
@@ -430,6 +436,7 @@ fn test_pre_publish_gate_rich_results_and_price_sanity() {
                 base_host: None,
                 is_paginated: false,
                 previous_price: None,
+                previous_prices: std::collections::HashMap::new(),
             },
             SchemaVocab::full_schemaorg().unwrap(),
             &RuleSet::mvp_default().unwrap(),
@@ -471,6 +478,7 @@ fn test_xss_escaping_in_rendered_script_and_valid_json() {
                 base_host: None,
                 is_paginated: false,
                 previous_price: None,
+                previous_prices: std::collections::HashMap::new(),
             },
             &SchemaVocab::minimal_builtin(),
             &RuleSet::mvp_default().unwrap(),
@@ -532,6 +540,7 @@ fn test_at_id_normalization_strips_utm_and_preserves_fragment() {
                 base_host: Some(AllowedHost::try_new("shop.example.com").unwrap()),
                 is_paginated: false,
                 previous_price: None,
+                previous_prices: std::collections::HashMap::new(),
             },
             &SchemaVocab::minimal_builtin(),
             &RuleSet::mvp_default().unwrap(),
@@ -547,5 +556,222 @@ fn test_at_id_normalization_strips_utm_and_preserves_fragment() {
     assert_eq!(
         product["brand"]["@id"],
         "https://shop.example.com/#organization"
+    );
+}
+
+#[test]
+fn test_qa_report_seven_node_regression_fixture() {
+    let doc: GraphDocument = serde_json::from_value(json!({
+        "ir_version": 1,
+        "nodes": [
+            {
+                "id": "t1",
+                "@id": "https://shop.example.com/#t1",
+                "@type": "RoofingContractor",
+                "fields": {
+                    "name": "US phone, no address",
+                    "telephone": "(312) 555-0123"
+                }
+            },
+            {
+                "id": "t2",
+                "@id": "https://shop.example.com/#t2",
+                "@type": "Product",
+                "fields": {
+                    "name": "Comma price",
+                    "offers": { "@type": "Offer", "price": "1,299", "priceCurrency": "USD" }
+                }
+            },
+            {
+                "id": "t3",
+                "@id": "https://shop.example.com/#t3",
+                "@type": "LocalBusiness",
+                "fields": {
+                    "name": "",
+                    "address": ""
+                }
+            },
+            {
+                "id": "t4",
+                "@id": "https://shop.example.com/#t4",
+                "@type": "Service",
+                "fields": {
+                    "name": "Missing reference",
+                    "provider": { "@id": "https://shop.example.com/#missing" }
+                }
+            },
+            {
+                "id": "t5",
+                "@id": "https://shop.example.com/#t5",
+                "@type": "NewsArticle",
+                "fields": {
+                    "headline": "Bad date",
+                    "datePublished": "not a date"
+                }
+            },
+            {
+                "id": "t6",
+                "@id": "https://shop.example.com/#t6",
+                "@type": "Product",
+                "fields": {
+                    "name": "Bad rating",
+                    "aggregateRating": { "@type": "AggregateRating", "ratingValue": "9" }
+                }
+            },
+            {
+                "id": "t7",
+                "@id": "https://shop.example.com/#t7",
+                "@type": "Service",
+                "fields": {
+                    "name": "Nested business",
+                    "provider": { "@type": "LocalBusiness", "name": "No address" }
+                }
+            }
+        ]
+    }))
+    .unwrap();
+
+    let outcome = compile_and_validate(
+        RawLayers {
+            global: None,
+            template: Some(doc),
+            override_doc: None,
+            variables: Map::new(),
+            base_host: Some(AllowedHost::try_new("shop.example.com").unwrap()),
+            is_paginated: false,
+            previous_price: None,
+            previous_prices: std::collections::HashMap::new(),
+        },
+        SchemaVocab::full_schemaorg().unwrap(),
+        &RuleSet::mvp_default().unwrap(),
+    )
+    .unwrap();
+
+    let CompileOutcome::Blocked {
+        compiled_jsonld,
+        diagnostics,
+    } = outcome
+    else {
+        unreachable!("expected Blocked outcome for 7-node QA fixture");
+    };
+
+    let has = |node: &str, code: &str, sev: Severity, field: Option<&str>| {
+        diagnostics.iter().any(|d| {
+            d.node_id.as_deref() == Some(node)
+                && d.code == code
+                && d.severity == sev
+                && (field.is_none() || d.field.as_deref() == field)
+        })
+    };
+
+    // #t1: phone kept verbatim + warning, and RoofingContractor inherits LocalBusiness required address
+    let t1_node = compiled_jsonld["@graph"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["@id"] == "https://shop.example.com/#t1")
+        .expect("#t1 present");
+    assert_eq!(t1_node["telephone"], "(312) 555-0123");
+    assert!(
+        has(
+            "t1",
+            "PHONE_NO_COUNTRY_CODE",
+            Severity::Warning,
+            Some("telephone")
+        ),
+        "{diagnostics:?}"
+    );
+    assert!(
+        has(
+            "https://shop.example.com/#t1",
+            "RR_MISSING_REQUIRED",
+            Severity::Error,
+            Some("address")
+        ),
+        "{diagnostics:?}"
+    );
+
+    // #t2: ambiguous comma price blocked
+    assert!(
+        has(
+            "https://shop.example.com/#t2",
+            "SANITY_AMBIGUOUS_PRICE",
+            Severity::Error,
+            Some("price")
+        ),
+        "{diagnostics:?}"
+    );
+
+    // #t3: empty block dropped with warning
+    assert!(
+        has(
+            "https://shop.example.com/#t3",
+            "NODE_DROPPED_EMPTY",
+            Severity::Warning,
+            None
+        ),
+        "{diagnostics:?}"
+    );
+
+    // #t4: dangling @id reference warned
+    assert!(
+        has(
+            "https://shop.example.com/#t4",
+            "DANGLING_ID_REF",
+            Severity::Warning,
+            Some("provider")
+        ),
+        "{diagnostics:?}"
+    );
+
+    // #t5: invalid datePublished error + NewsArticle inherits Article recommended fields
+    assert!(
+        has(
+            "t5",
+            "INVALID_DATE_FORMAT",
+            Severity::Error,
+            Some("datePublished")
+        ),
+        "{diagnostics:?}"
+    );
+    assert!(
+        has(
+            "https://shop.example.com/#t5",
+            "RR_MISSING_RECOMMENDED",
+            Severity::Warning,
+            Some("image")
+        ),
+        "{diagnostics:?}"
+    );
+
+    // #t6: AggregateRating missing count error + ratingValue 9 out of default [1, 5] scale
+    assert!(
+        has(
+            "https://shop.example.com/#t6",
+            "RR_MISSING_REQUIRED",
+            Severity::Error,
+            Some("ratingCount")
+        ),
+        "{diagnostics:?}"
+    );
+    assert!(
+        has(
+            "https://shop.example.com/#t6",
+            "SANITY_RATING_OUT_OF_RANGE",
+            Severity::Error,
+            Some("ratingValue")
+        ),
+        "{diagnostics:?}"
+    );
+
+    // #t7: nested LocalBusiness missing address warned (not blocking error)
+    assert!(
+        has(
+            "https://shop.example.com/#t7",
+            "RR_MISSING_REQUIRED",
+            Severity::Warning,
+            Some("address")
+        ),
+        "{diagnostics:?}"
     );
 }

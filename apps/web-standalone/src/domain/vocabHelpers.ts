@@ -8,6 +8,7 @@ import {
   type NodeIr,
   type RuleSet,
   type SchemaVocab,
+  type TypeRule,
 } from './types';
 
 export interface PropertySuggestion {
@@ -54,6 +55,34 @@ function collectAncestors(schemaType: string, vocab: SchemaVocab): Set<string> {
   return result;
 }
 
+export function findNearestTypeRule(
+  schemaType: string | undefined,
+  vocab: SchemaVocab | null,
+  rules: RuleSet | null,
+): TypeRule | undefined {
+  if (!schemaType || !rules) return undefined;
+  const direct = rules.types[schemaType];
+  if (direct) return direct;
+  if (!vocab) return undefined;
+
+  const visited = new Set<string>([schemaType]);
+  const queue: string[] = [...(vocab.types[schemaType]?.parents ?? [])];
+  while (queue.length > 0) {
+    const curr = queue.shift()!;
+    if (visited.has(curr)) continue;
+    visited.add(curr);
+    const rule = rules.types[curr];
+    if (rule) return rule;
+    const def = vocab.types[curr];
+    if (def) {
+      for (const parent of def.parents) {
+        if (!visited.has(parent)) queue.push(parent);
+      }
+    }
+  }
+  return undefined;
+}
+
 export function getPropertiesForType(
   schemaType: string | undefined,
   vocab: SchemaVocab | null,
@@ -64,7 +93,7 @@ export function getPropertiesForType(
 
   const existing = new Set(existingKeys);
   const ancestors = collectAncestors(schemaType, vocab);
-  const typeRule = rules?.types[schemaType];
+  const typeRule = findNearestTypeRule(schemaType, vocab, rules);
   const requiredSet = new Set(typeRule?.required ?? []);
   for (const group of typeRule?.required_any_of ?? []) {
     if (group.length > 0 && !group.some((field) => existing.has(field))) {
@@ -457,9 +486,14 @@ export function validateFieldValue(
     DATE_FIELD_KEYS.has(fieldKey) ||
     (ranges && ranges.length > 0 && ranges.every((r) => r === 'Date' || r === 'DateTime'));
   if (isDate) {
-    return /^\d{4}-\d{2}-\d{2}(?:[T\s].*)?$/.test(trimmed)
+    if (fieldKey === 'datePublished' || fieldKey === 'dateModified') {
+      return /^\d{4}-\d{2}-\d{2}(?:[T\s].*)?$/.test(trimmed)
+        ? null
+        : 'Ожидается дата в формате YYYY-MM-DD';
+    }
+    return /^\d{4}(?:-\d{2}(?:-\d{2}(?:[T\s].*)?)?)?$/.test(trimmed)
       ? null
-      : 'Ожидается дата в формате YYYY-MM-DD';
+      : 'Ожидается дата в формате YYYY, YYYY-MM или YYYY-MM-DD';
   }
 
   return null;

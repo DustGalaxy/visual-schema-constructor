@@ -31,6 +31,7 @@ import {
 } from '../domain/types';
 import {
   buildDiscoveryVariableGroups,
+  findNearestTypeRule,
   getPropertiesForType,
   lookupCompiledFieldValue,
   validateFieldValue,
@@ -318,7 +319,7 @@ function BlockContent({
     [fieldsMap],
   );
 
-  const typeRule = schemaType && rules ? rules.types[schemaType] : undefined;
+  const typeRule = findNearestTypeRule(schemaType, vocab, rules);
   const requiredSet = new Set(typeRule?.required ?? []);
   const recommendedSet = new Set(typeRule?.recommended ?? []);
   const nestedSuggestions = useMemo(() => getNestedBlockSuggestions(schemaType), [schemaType]);
@@ -1222,7 +1223,7 @@ function NestedBlockCard({
       'Thing';
 
     const standaloneObj: Record<string, unknown> = { '@type': targetType };
-    const reqFields = rules?.types[targetType]?.required ?? [];
+    const reqFields = findNearestTypeRule(targetType, vocab, rules)?.required ?? [];
     let addedField = false;
     for (const reqProp of reqFields) {
       if (reqProp.startsWith('@') || reqProp.startsWith('$')) continue;

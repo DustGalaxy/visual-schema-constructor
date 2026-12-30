@@ -93,4 +93,46 @@ final class ASO_Security
             'env_type' => $env_type,
         ];
     }
+
+    /**
+     * Parses raw JSON-LD or a `<script type="application/ld+json">...</script>` snippet,
+     * validates that it decodes cleanly as a JSON object/array, and rebuilds an XSS-safe
+     * `<script type="application/ld+json">` tag. Returns null on invalid or non-JSON input.
+     */
+    public static function sanitize_jsonld_script(string $input): ?string
+    {
+        $trimmed = trim($input);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        if (str_starts_with($trimmed, '<')) {
+            if (!preg_match('/^<script\b[^>]*type=["\']application\/ld\+json["\'][^>]*>(.*)<\/script>$/is', $trimmed, $matches)) {
+                return null;
+            }
+            $json_body = trim($matches[1]);
+        } else {
+            $json_body = $trimmed;
+        }
+
+        if ($json_body === '') {
+            return null;
+        }
+
+        $decoded = json_decode($json_body, true);
+        if (json_last_error() !== JSON_ERROR_NONE || !is_array($decoded)) {
+            return null;
+        }
+
+        $flags = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP;
+        $encoded = function_exists('wp_json_encode')
+            ? wp_json_encode($decoded, $flags)
+            : json_encode($decoded, $flags);
+
+        if (!is_string($encoded) || $encoded === '') {
+            return null;
+        }
+
+        return "<script type=\"application/ld+json\">\n" . $encoded . "\n</script>";
+    }
 }

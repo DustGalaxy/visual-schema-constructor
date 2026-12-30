@@ -113,13 +113,21 @@ final class ASO_Webhook
                 $canonical_url = esc_url_raw((string) ($item['canonical_url'] ?? ''));
                 $version = (int) ($item['version'] ?? 1);
                 $sha256 = sanitize_text_field((string) ($item['sha256'] ?? ''));
-                $rendered_script = (string) ($item['rendered_script'] ?? '');
+                $raw_input = '';
+                if (isset($item['compiled_jsonld']) && is_array($item['compiled_jsonld'])) {
+                    $raw_input = function_exists('wp_json_encode')
+                        ? (string) wp_json_encode($item['compiled_jsonld'])
+                        : (string) json_encode($item['compiled_jsonld']);
+                } else {
+                    $raw_input = (string) ($item['rendered_script'] ?? '');
+                }
 
-                if ($rendered_script === '' || !str_starts_with(trim($rendered_script), '<script')) {
+                $safe_script = ASO_Security::sanitize_jsonld_script($raw_input);
+                if ($safe_script === null) {
                     continue;
                 }
 
-                $this->storage->upsert($source_id, $canonical_url, $version, $sha256, $rendered_script);
+                $this->storage->upsert($source_id, $canonical_url, $version, $sha256, $safe_script);
                 $this->purger->purge_source($source_id, $canonical_url);
                 $processed++;
             }

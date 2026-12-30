@@ -702,6 +702,7 @@ impl<S: WorkspaceStore> AppService<S> {
             base_host: Some(project.allowed_host.clone()),
             is_paginated: entity.is_paginated,
             previous_price,
+            previous_prices: std::collections::HashMap::new(),
         };
 
         match compile_and_validate(layers, &self.vocab, &self.rules)? {

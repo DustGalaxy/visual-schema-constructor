@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -75,4 +77,6 @@ pub struct RawLayers {
     #[serde(default)]
     pub is_paginated: bool,
     pub previous_price: Option<f64>,
+    #[serde(default)]
+    pub previous_prices: HashMap<String, f64>,
 }

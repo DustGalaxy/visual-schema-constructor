@@ -90,6 +90,7 @@ fn prop_safe_script_tag_xss_proof_and_valid_json() {
                     base_host: None,
                     is_paginated: false,
                     previous_price: None,
+                    previous_prices: std::collections::HashMap::new(),
                 },
                 &vocab,
                 &rules,
@@ -159,6 +160,7 @@ fn prop_merge_priority_and_determinism() {
                 base_host: None,
                 is_paginated: false,
                 previous_price: None,
+                previous_prices: std::collections::HashMap::new(),
             };
 
             let out1 =
