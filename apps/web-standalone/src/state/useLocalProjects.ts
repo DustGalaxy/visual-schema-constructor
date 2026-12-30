@@ -144,19 +144,21 @@ export function useLocalProjects() {
   );
 
   const deleteProject = useCallback(
-    (projectId: string) => {
-      updateStore((prev) => {
-        if (prev.projects.length <= 1) return prev;
-        const remaining = prev.projects.filter((p) => p.id !== projectId);
-        const nextActive =
-          prev.activeProjectId === projectId ? remaining[0]?.id ?? null : prev.activeProjectId;
-        return {
-          activeProjectId: nextActive,
-          projects: remaining,
-        };
-      });
+    (projectId: string): LocalProjectRecord | null => {
+      if (store.projects.length <= 1) return null;
+      const remaining = store.projects.filter((p) => p.id !== projectId);
+      const nextActive =
+        store.activeProjectId === projectId
+          ? (remaining[0] ?? null)
+          : (remaining.find((p) => p.id === store.activeProjectId) ?? remaining[0] ?? null);
+      updateStore(() => ({
+        activeProjectId: nextActive?.id ?? null,
+        projects: remaining,
+      }));
+      setLastNotice('Проект удалён');
+      return nextActive;
     },
-    [updateStore],
+    [store.projects, store.activeProjectId, updateStore],
   );
 
   const syncActiveWorkspace = useCallback(

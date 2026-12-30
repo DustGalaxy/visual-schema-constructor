@@ -15,6 +15,7 @@ import {
   RotateCcw,
   Save,
   Sun,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -42,6 +43,7 @@ interface HeaderBarProps {
   onOpenNewProject: () => void;
   onOpenProjectFile: (file: File) => void;
   onSaveProjectFile: () => void;
+  onDeleteActiveProject: () => void;
   onOpenImport: () => void;
   onOpenGuide: () => void;
   onPublishLocal: () => void;
@@ -69,6 +71,7 @@ export function HeaderBar({
   onOpenNewProject,
   onOpenProjectFile,
   onSaveProjectFile,
+  onDeleteActiveProject,
   onOpenImport,
   onOpenGuide,
   onPublishLocal,
@@ -81,10 +84,17 @@ export function HeaderBar({
 
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [fontMenuOpen, setFontMenuOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const canExport = compileOutcome?.status === 'emitted';
   const isBlocked = compileOutcome?.status === 'blocked';
   const isDark = colorScheme === 'dark';
+  const activeProjectName =
+    projects.find((p) => p.id === activeProjectId)?.name ?? (baseHost || 'проект');
+
+  useEffect(() => {
+    if (!fileMenuOpen) setConfirmDelete(false);
+  }, [fileMenuOpen]);
 
   useEffect(() => {
     if (!fileMenuOpen && !fontMenuOpen) return;
@@ -280,6 +290,49 @@ export function HeaderBar({
                   </button>
                 </div>
               </div>
+              <div className="my-1 border-t border-notion-border" />
+              {confirmDelete ? (
+                <div className="space-y-1.5 rounded-[5px] border border-notion-red-border bg-notion-red-bg p-2">
+                  <div className="truncate text-[0.6875rem] font-medium text-notion-red">
+                    Удалить «{activeProjectName}»?
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmDelete(false);
+                        setFileMenuOpen(false);
+                        onDeleteActiveProject();
+                      }}
+                      className="rounded-[4px] bg-notion-red px-2 py-1 text-[0.65625rem] font-medium text-white hover:opacity-90"
+                    >
+                      Удалить
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className="rounded-[4px] border border-notion-border-strong bg-notion-elevated px-2 py-1 text-[0.65625rem] font-medium text-notion-text hover:bg-notion-hover"
+                    >
+                      Отмена
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={projects.length <= 1}
+                  title={
+                    projects.length <= 1
+                      ? 'Нельзя удалить единственный проект'
+                      : `Удалить проект «${activeProjectName}»`
+                  }
+                  onClick={() => setConfirmDelete(true)}
+                  className="flex w-full items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-left text-xs text-notion-red hover:bg-notion-red-bg disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent"
+                >
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                  Удалить текущий проект
+                </button>
+              )}
             </div>
           )}
         </div>

@@ -126,6 +126,13 @@ export function App() {
     if (selected) hydrateFromProject(selected);
   };
 
+  const handleDeleteActiveProject = () => {
+    const activeId = localProjects.activeProject?.id;
+    if (!activeId) return;
+    const next = localProjects.deleteProject(activeId);
+    if (next) hydrateFromProject(next);
+  };
+
   const filteredVariables = useMemo(
     () =>
       siteMode === 'static'
@@ -340,6 +347,7 @@ export function App() {
           void handleOpenProjectFile(file);
         }}
         onSaveProjectFile={handleSaveProjectFile}
+        onDeleteActiveProject={handleDeleteActiveProject}
         onOpenImport={() => setImportOpen(true)}
         onOpenGuide={() => setGuideOpen(true)}
         onPublishLocal={handlePublishLocal}
