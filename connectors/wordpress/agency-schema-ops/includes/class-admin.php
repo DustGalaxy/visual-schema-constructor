@@ -207,6 +207,7 @@ final class ASO_Admin
                             <label><input type="checkbox" name="suppress_yoast" value="1" <?php checked(!empty($cfg['suppress_yoast'])); ?> /> Отключить JSON-LD от Yoast SEO</label><br />
                             <label><input type="checkbox" name="suppress_rankmath" value="1" <?php checked(!empty($cfg['suppress_rankmath'])); ?> /> Отключить JSON-LD от Rank Math</label><br />
                             <label><input type="checkbox" name="suppress_wc" value="1" <?php checked(!empty($cfg['suppress_wc'])); ?> /> Отключить стандартный JSON-LD WooCommerce</label>
+                            <p class="description">Сторонняя разметка отключается только на страницах, для которых есть активный снапшот Agency Schema Ops.</p>
                         </td>
                     </tr>
                     <tr>

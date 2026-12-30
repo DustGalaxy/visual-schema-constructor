@@ -52,16 +52,17 @@ pub fn normalize_phone_e164(raw: &str) -> Option<String> {
     }
 }
 
-/// Parses a numeric price from JSON `Number` or `String` (handles spaces and comma decimals).
+/// Parses a finite numeric price from JSON `Number` or `String` (handles spaces and comma decimals).
 pub fn normalize_price(val: &Value) -> Option<f64> {
-    match val {
+    let parsed = match val {
         Value::Number(n) => n.as_f64(),
         Value::String(s) => {
             let cleaned = s.trim().replace([' ', '\u{00a0}'], "").replace(',', ".");
             cleaned.parse::<f64>().ok()
         }
         _ => None,
-    }
+    };
+    parsed.filter(|p| p.is_finite())
 }
 
 /// Normalizes currency code to uppercase 3-letter ISO 4217.
@@ -127,6 +128,22 @@ mod tests {
         assert_eq!(normalize_phone_e164("123456"), None);
         assert_eq!(normalize_phone_e164("1234567890123456"), None);
         assert_eq!(normalize_phone_e164(""), None);
+    }
+
+    #[test]
+    fn price_normalizes_and_rejects_non_finite_values() {
+        assert_eq!(normalize_price(&serde_json::json!(0)), Some(0.0));
+        assert_eq!(normalize_price(&serde_json::json!("0.00")), Some(0.0));
+        assert_eq!(
+            normalize_price(&serde_json::json!("1 299,50")),
+            Some(1299.5)
+        );
+        assert_eq!(normalize_price(&serde_json::json!(-5)), Some(-5.0));
+        assert_eq!(normalize_price(&serde_json::json!("NaN")), None);
+        assert_eq!(normalize_price(&serde_json::json!("Infinity")), None);
+        assert_eq!(normalize_price(&serde_json::json!("-Infinity")), None);
+        assert_eq!(normalize_price(&serde_json::json!("inf")), None);
+        assert_eq!(normalize_price(&serde_json::json!("abc")), None);
     }
 
     #[test]

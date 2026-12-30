@@ -20,7 +20,11 @@ import {
   parseVariablesModel,
   setVariableValue,
 } from '../domain/variablesModel';
-import { extractVariableKeys, validateFieldValue } from '../domain/vocabHelpers';
+import {
+  extractVariableKeys,
+  getPropertiesForType,
+  validateFieldValue,
+} from '../domain/vocabHelpers';
 import { signWebhookHmacSha256 } from '../engine/wpDirectPush';
 
 describe('Standalone Local-First Domain & Direct WP Push', () => {
@@ -359,5 +363,42 @@ describe('Standalone Local-First Domain & Direct WP Push', () => {
       $repeat: { template: { acceptedAnswer: Record<string, unknown> } };
     };
     expect(fallbackFields.$repeat.template.acceptedAnswer['@type']).toBe('Answer');
+  });
+
+  it('promotes unsatisfied required_any_of fields to required in getPropertiesForType and demotes once satisfied', () => {
+    const vocab = {
+      version: 'test',
+      types: {
+        Thing: { parents: [], description: '' },
+        Product: { parents: ['Thing'], description: '' },
+      },
+      properties: {
+        name: { domains: ['Thing'], ranges: ['Text'], description: '' },
+        offers: { domains: ['Product'], ranges: ['Offer'], description: '' },
+        review: { domains: ['Product'], ranges: ['Review'], description: '' },
+        aggregateRating: { domains: ['Product'], ranges: ['AggregateRating'], description: '' },
+        sku: { domains: ['Product'], ranges: ['Text'], description: '' },
+      },
+    };
+    const rules = {
+      version: '1.1.0',
+      types: {
+        Product: {
+          required: ['name'],
+          required_any_of: [['offers', 'review', 'aggregateRating']],
+          recommended: ['sku', 'aggregateRating'],
+        },
+      },
+    };
+
+    const unsatisfied = getPropertiesForType('Product', vocab, rules, ['name']);
+    expect(unsatisfied.find((p) => p.name === 'offers')?.group).toBe('required');
+    expect(unsatisfied.find((p) => p.name === 'review')?.group).toBe('required');
+    expect(unsatisfied.find((p) => p.name === 'aggregateRating')?.group).toBe('required');
+    expect(unsatisfied.find((p) => p.name === 'sku')?.group).toBe('recommended');
+
+    const satisfiedByReview = getPropertiesForType('Product', vocab, rules, ['name', 'review']);
+    expect(satisfiedByReview.find((p) => p.name === 'offers')?.group).toBe('optional');
+    expect(satisfiedByReview.find((p) => p.name === 'aggregateRating')?.group).toBe('recommended');
   });
 });

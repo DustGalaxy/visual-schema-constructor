@@ -7,6 +7,10 @@ if (!defined('ABSPATH')) {
 final class ASO_Renderer
 {
     private ASO_Storage $storage;
+    private bool $snapshot_resolved = false;
+
+    /** @var array{version: int, sha256: string, rendered_script: string}|null */
+    private ?array $resolved_snapshot = null;
 
     public function __construct(ASO_Storage $storage)
     {
@@ -18,15 +22,35 @@ final class ASO_Renderer
         add_action('wp_head', [$this, 'render_head_schema'], 1);
     }
 
-    public function render_head_schema(): void
+    public function has_active_snapshot_for_current_request(): bool
+    {
+        return $this->get_current_snapshot() !== null;
+    }
+
+    /**
+     * @return array{version: int, sha256: string, rendered_script: string}|null
+     */
+    public function get_current_snapshot(): ?array
     {
         if (is_admin() || is_feed() || is_robots() || is_trackback()) {
-            return;
+            return null;
         }
+
+        // Wait until WordPress has resolved the main query before caching a result.
+        if (function_exists('did_action') && did_action('wp') === 0) {
+            return null;
+        }
+
+        if ($this->snapshot_resolved) {
+            return $this->resolved_snapshot;
+        }
+
+        $this->snapshot_resolved = true;
+        $this->resolved_snapshot = null;
 
         $source_id = $this->resolve_current_source_id();
         if ($source_id === null) {
-            return;
+            return null;
         }
 
         $is_paged = is_paged()
@@ -41,18 +65,30 @@ final class ASO_Renderer
         }
 
         if ($snapshot === null) {
-            return;
+            return null;
         }
 
-        $script = trim($snapshot['rendered_script']);
+        $script = trim((string) $snapshot['rendered_script']);
         if ($script === '' || !str_starts_with($script, '<script')) {
+            return null;
+        }
+
+        $snapshot['rendered_script'] = $script;
+        $this->resolved_snapshot = $snapshot;
+        return $this->resolved_snapshot;
+    }
+
+    public function render_head_schema(): void
+    {
+        $snapshot = $this->get_current_snapshot();
+        if ($snapshot === null) {
             return;
         }
 
         $short_hash = substr($snapshot['sha256'], 0, 8);
         echo "\n<!-- Agency Schema Ops v" . (int) $snapshot['version'] . ' sha256:' . esc_html($short_hash) . " -->\n";
         // $script is pre-validated and XSS-escaped by schema-core SafeScriptTag on the server.
-        echo $script . "\n";
+        echo $snapshot['rendered_script'] . "\n";
     }
 
     private function resolve_current_source_id(): ?string

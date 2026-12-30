@@ -144,7 +144,7 @@ async fn test_project_publish_lkg_fail_safe_diff_and_rollback() {
     assert_eq!(pub1["snapshot"]["version"], 1);
     let snap1_id = pub1["snapshot"]["id"].as_str().unwrap().to_string();
 
-    // 5. Update Entity with invalid price = 0 -> Publish blocked, LKG remains v1!
+    // 5. Update Entity with invalid negative price = -10 -> Publish blocked, LKG remains v1!
     let (status, _) = send_json(
         &app,
         "PUT",
@@ -157,7 +157,7 @@ async fn test_project_publish_lkg_fail_safe_diff_and_rollback() {
             "variables_mirror": {
                 "page.url": "/products/audit/",
                 "wp.post_title": "SEO Audit",
-                "wc.price": "0"
+                "wc.price": "-10"
             }
         })),
     )
@@ -550,7 +550,7 @@ async fn test_wordpress_connector_auth_staging_guard_discovery_ingest_and_pull()
     assert!(script_v1.contains("<script type=\"application/ld+json\">"));
     assert!(script_v1.contains("450"));
 
-    // 9. Signed Ingest invalid price = 0 -> blocked_keep_lkg, still returns v1 LKG script
+    // 9. Signed Ingest invalid negative price = -10 -> blocked_keep_lkg, still returns v1 LKG script
     let (status, ingest_blocked) = send_connector_signed(
         &app,
         "POST",
@@ -570,7 +570,7 @@ async fn test_wordpress_connector_auth_staging_guard_discovery_ingest_and_pull()
                 "fields": {
                     "page.url": "/products/audit/",
                     "wp.post_title": "SEO Audit Pro",
-                    "wc.price": "0"
+                    "wc.price": "-10"
                 }
             }]
         })),

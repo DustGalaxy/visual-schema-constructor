@@ -362,7 +362,7 @@ impl<S: WorkspaceStore> AppService<S> {
         store: S,
         dispatcher: Arc<dyn WebhookDispatcher>,
     ) -> Result<Self, AppError> {
-        let vocab = SchemaVocab::minimal_builtin();
+        let vocab = SchemaVocab::full_schemaorg()?.clone();
         let rules = RuleSet::mvp_default()?;
         Ok(Self {
             store,

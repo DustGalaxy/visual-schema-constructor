@@ -659,7 +659,7 @@ async fn scenario_c_full_lkg_fail_safe_webhook_diff_and_rollback() {
         ));
     }
 
-    // 2. Ingest broken price 0 -> blocked_keep_lkg, no broken webhook pushed
+    // 2. Ingest broken negative price -10 -> blocked_keep_lkg, no broken webhook pushed
     let (status, ingest_broken) = send_connector_signed(
         &app,
         "POST",
@@ -679,7 +679,7 @@ async fn scenario_c_full_lkg_fail_safe_webhook_diff_and_rollback() {
                 "fields": {
                     "page.url": "/products/item-10/",
                     "wp.post_title": "Audit Package",
-                    "wc.price": "0"
+                    "wc.price": "-10"
                 }
             }]
         })),

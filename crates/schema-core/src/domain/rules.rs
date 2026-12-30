@@ -11,6 +11,8 @@ pub struct TypeRule {
     #[serde(default)]
     pub required: Vec<String>,
     #[serde(default)]
+    pub required_any_of: Vec<Vec<String>>,
+    #[serde(default)]
     pub recommended: Vec<String>,
 }
 

@@ -78,6 +78,7 @@ export interface SchemaVocab {
 
 export interface TypeRule {
   required: string[];
+  required_any_of?: string[][];
   recommended: string[];
 }
 

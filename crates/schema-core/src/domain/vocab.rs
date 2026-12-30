@@ -1,14 +1,19 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
 use super::error::CoreError;
 
+const FULL_SCHEMAORG_VOCAB_JSON: &str = include_str!("../../../../data/vocab/schemaorg.v1.json");
+
+static FULL_SCHEMAORG_VOCAB: OnceLock<SchemaVocab> = OnceLock::new();
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TypeDef {
     #[serde(default)]
     pub parents: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
 }
 
@@ -18,20 +23,35 @@ pub struct PropDef {
     pub domains: Vec<String>,
     #[serde(default)]
     pub ranges: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SchemaVocab {
     pub version: String,
-    pub types: HashMap<String, TypeDef>,
-    pub properties: HashMap<String, PropDef>,
+    pub types: BTreeMap<String, TypeDef>,
+    pub properties: BTreeMap<String, PropDef>,
 }
 
 impl SchemaVocab {
     pub fn from_json_str(json: &str) -> Result<Self, CoreError> {
         Ok(serde_json::from_str(json)?)
+    }
+
+    /// Returns the raw compact JSON of the bundled full official Schema.org vocabulary.
+    pub fn full_schemaorg_json() -> &'static str {
+        FULL_SCHEMAORG_VOCAB_JSON
+    }
+
+    /// Returns a lazily-parsed static reference to the full official Schema.org vocabulary
+    /// (1,000+ types and 1,690+ properties).
+    pub fn full_schemaorg() -> Result<&'static Self, CoreError> {
+        if let Some(vocab) = FULL_SCHEMAORG_VOCAB.get() {
+            return Ok(vocab);
+        }
+        let parsed = Self::from_json_str(FULL_SCHEMAORG_VOCAB_JSON)?;
+        Ok(FULL_SCHEMAORG_VOCAB.get_or_init(|| parsed))
     }
 
     pub fn is_known_type(&self, ty: &str) -> bool {
@@ -76,7 +96,7 @@ impl SchemaVocab {
 
     /// Built-in compact vocabulary covering Thing, the 8 MVP agency types, and common supporting types.
     pub fn minimal_builtin() -> Self {
-        let mut types = HashMap::new();
+        let mut types = BTreeMap::new();
         let mut add_type = |name: &str, parents: &[&str]| {
             types.insert(
                 name.to_string(),
@@ -122,7 +142,7 @@ impl SchemaVocab {
         add_type("VideoObject", &["MediaObject"]);
         add_type("Brand", &["Intangible"]);
 
-        let mut properties = HashMap::new();
+        let mut properties = BTreeMap::new();
         let mut add_prop = |name: &str, domains: &[&str], ranges: &[&str]| {
             properties.insert(
                 name.to_string(),

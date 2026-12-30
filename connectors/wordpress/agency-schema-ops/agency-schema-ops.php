@@ -40,11 +40,11 @@ add_action('plugins_loaded', static function (): void {
     $collector = new ASO_Collector();
     $client = new ASO_Api_Client($config);
 
-    $deduplicator = new ASO_Deduplicator($config);
-    $deduplicator->register();
-
     $renderer = new ASO_Renderer($storage);
     $renderer->register();
+
+    $deduplicator = new ASO_Deduplicator($config, $renderer);
+    $deduplicator->register();
 
     $hooks = new ASO_Hooks($config, $storage, $purger, $collector, $client);
     $hooks->register();

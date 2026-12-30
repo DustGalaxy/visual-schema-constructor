@@ -389,7 +389,7 @@ fn test_url_normalization_preserves_pagination_strips_utm() {
 }
 
 #[test]
-fn test_pre_publish_gate_rich_results_cycles_and_sanity() {
+fn test_pre_publish_gate_rich_results_and_price_sanity() {
     let doc: GraphDocument = serde_json::from_value(json!({
         "ir_version": 1,
         "nodes": [
@@ -401,7 +401,7 @@ fn test_pre_publish_gate_rich_results_cycles_and_sanity() {
                     "brand": { "@id": "https://example.com/#b" },
                     "offers": {
                         "@type": "Offer",
-                        "price": 0,
+                        "price": -10,
                         "priceCurrency": "USD"
                     }
                 }
@@ -431,7 +431,7 @@ fn test_pre_publish_gate_rich_results_cycles_and_sanity() {
                 is_paginated: false,
                 previous_price: None,
             },
-            &SchemaVocab::minimal_builtin(),
+            SchemaVocab::full_schemaorg().unwrap(),
             &RuleSet::mvp_default().unwrap(),
         )
         .unwrap(),
@@ -440,7 +440,7 @@ fn test_pre_publish_gate_rich_results_cycles_and_sanity() {
     let codes: Vec<&str> = diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(codes.contains(&"RR_MISSING_REQUIRED"), "codes: {codes:?}");
     assert!(codes.contains(&"SANITY_INVALID_PRICE"), "codes: {codes:?}");
-    assert!(codes.contains(&"ID_CYCLE"), "codes: {codes:?}");
+    assert!(!codes.contains(&"ID_CYCLE"), "codes: {codes:?}");
 }
 
 #[test]

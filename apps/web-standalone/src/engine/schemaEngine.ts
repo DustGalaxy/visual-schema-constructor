@@ -9,8 +9,6 @@ let initialized = false;
 let initPromise: Promise<void> | null = null;
 let cachedVocab: SchemaVocab | null = null;
 let cachedRules: RuleSet | null = null;
-let cachedVocabJson: string | undefined;
-let cachedRulesJson: string | undefined;
 
 export async function initSchemaEngine(): Promise<void> {
   if (initialized) {
@@ -19,10 +17,8 @@ export async function initSchemaEngine(): Promise<void> {
   if (!initPromise) {
     initPromise = (async () => {
       await init();
-      cachedVocabJson = get_builtin_vocab_json();
-      cachedRulesJson = get_default_rules_json();
-      cachedVocab = JSON.parse(cachedVocabJson) as SchemaVocab;
-      cachedRules = JSON.parse(cachedRulesJson) as RuleSet;
+      cachedVocab = JSON.parse(get_builtin_vocab_json()) as SchemaVocab;
+      cachedRules = JSON.parse(get_default_rules_json()) as RuleSet;
       initialized = true;
     })();
   }
@@ -45,10 +41,8 @@ export function compileAndValidate(layers: RawLayers): CompileOutcome {
   if (!initialized) {
     throw new Error('Schema WASM engine is not initialized yet');
   }
-  const raw = compile_and_validate_json(
-    JSON.stringify(layers),
-    cachedVocabJson,
-    cachedRulesJson,
-  );
+  // Pass undefined for default vocab & rules so WASM uses its cached OnceLock full Schema.org vocabulary
+  // without re-parsing the full vocabulary JSON on every edit.
+  const raw = compile_and_validate_json(JSON.stringify(layers), undefined, undefined);
   return JSON.parse(raw) as CompileOutcome;
 }

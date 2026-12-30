@@ -550,6 +550,33 @@ function BlockContent({
                 </button>
               );
             })}
+          {(typeRule.required_any_of ?? [])
+            .filter((group) => group.length > 0 && !group.some((f) => allKeys.includes(f)))
+            .map((group, gIdx) => (
+              <span
+                key={`any-${gIdx}`}
+                className="inline-flex flex-wrap items-center gap-1 rounded bg-notion-red-bg/60 px-1.5 py-0.5 text-[10px] text-notion-red ring-1 ring-notion-red-border"
+              >
+                <span>REQ (1 из):</span>
+                {group.map((field) => {
+                  const suggestion = propertySuggestions.find((p) => p.name === field);
+                  return (
+                    <button
+                      key={field}
+                      type="button"
+                      onClick={() => {
+                        if (suggestion) handlePickProperty(suggestion);
+                        else onUpdateFieldAtPath(path, field, '');
+                      }}
+                      className="inline-flex cursor-pointer items-center gap-0.5 rounded bg-notion-red-bg px-1 py-px font-medium text-notion-red hover:underline"
+                    >
+                      <Plus className="h-2.5 w-2.5" />
+                      {field}
+                    </button>
+                  );
+                })}
+              </span>
+            ))}
         </div>
       )}
 

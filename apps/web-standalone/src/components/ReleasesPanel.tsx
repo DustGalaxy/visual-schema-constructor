@@ -102,12 +102,6 @@ export function ReleasesPanel({
   const [hmacSecret, setHmacSecret] = useState('');
   const [sourceId, setSourceId] = useState('wp:post:1');
 
-  const [siteUrl, setSiteUrl] = useState('');
-  const [username, setUsername] = useState('');
-  const [appPassword, setAppPassword] = useState('');
-  const [postType, setPostType] = useState('pages');
-  const [postId, setPostId] = useState('');
-
   useEffect(() => {
     if (snapshots.length < 2) {
       latestSnapIdRef.current = snapshots[0]?.id ?? null;
@@ -145,7 +139,6 @@ export function ReleasesPanel({
   useEffect(() => {
     if (!wpCredentials) {
       setHmacSecret('');
-      setAppPassword('');
     }
   }, [wpCredentials]);
 
@@ -153,24 +146,12 @@ export function ReleasesPanel({
     snapshots.find((s) => s.id === activeLkgSnapshotId) ?? snapshots[0] ?? null;
   const changedLines = effectiveDiff ? effectiveDiff.lines.filter((l) => l.kind !== 'same') : [];
 
-  const buildCurrentCredentials = (): EphemeralWpCredentials => {
-    if (wpMode === 'plugin') {
-      return {
-        mode: 'plugin',
-        webhookUrl: webhookUrl.trim() || `https://${projectHost}/wp-json/schema-ops/v1/webhook`,
-        hmacSecret: hmacSecret.trim(),
-        sourceId: sourceId.trim() || 'wp:post:1',
-      };
-    }
-    return {
-      mode: 'rest',
-      siteUrl: siteUrl.trim() || `https://${projectHost}`,
-      username: username.trim(),
-      appPassword: appPassword.trim(),
-      postType: postType.trim() || 'pages',
-      postId: postId.trim(),
-    };
-  };
+  const buildCurrentCredentials = (): EphemeralWpCredentials => ({
+    mode: 'plugin',
+    webhookUrl: webhookUrl.trim() || `https://${projectHost}/wp-json/schema-ops/v1/webhook`,
+    hmacSecret: hmacSecret.trim(),
+    sourceId: sourceId.trim() || 'wp:post:1',
+  });
 
   const handleWpPushClick = () => {
     const creds = buildCurrentCredentials();
@@ -339,122 +320,51 @@ export function ReleasesPanel({
               </button>
               <button
                 type="button"
-                onClick={() => setWpMode('rest')}
-                className={`rounded-[4px] px-2 py-1 text-[0.6875rem] font-medium transition ${
-                  wpMode === 'rest'
-                    ? 'bg-notion-elevated text-notion-text shadow-xs'
-                    : 'text-notion-secondary hover:text-notion-text'
-                }`}
+                disabled
+                aria-disabled="true"
+                title="Режим без плагина (WP REST API) временно отключён — в разработке"
+                className="cursor-not-allowed rounded-[4px] px-2 py-1 text-[0.6875rem] font-medium text-notion-muted opacity-60"
               >
-                Без плагина (REST)
+                Без плагина (скоро)
               </button>
             </div>
 
-            {wpMode === 'plugin' ? (
-              <div className="space-y-1.5">
-                <label className="block">
-                  <span className="mb-0.5 block text-[0.625rem] text-notion-secondary">Webhook URL</span>
-                  <input
-                    type="url"
-                    autoComplete="off"
-                    value={webhookUrl}
-                    onChange={(e) => setWebhookUrl(e.target.value)}
-                    placeholder={`https://${projectHost}/wp-json/schema-ops/v1/webhook`}
-                    className="w-full rounded-[4px] border border-notion-border bg-notion-bg px-2 py-1 font-mono text-[0.6875rem] text-notion-text placeholder:text-notion-muted focus:border-notion-accent focus:outline-none"
-                  />
-                </label>
-                <label className="block">
-                  <span className="mb-0.5 block text-[0.625rem] text-notion-secondary">HMAC Secret</span>
-                  <input
-                    type="password"
-                    autoComplete="new-password"
-                    value={hmacSecret}
-                    onChange={(e) => setHmacSecret(e.target.value)}
-                    placeholder="Введите секрет из настроек плагина"
-                    className="w-full rounded-[4px] border border-notion-border bg-notion-bg px-2 py-1 font-mono text-[0.6875rem] text-notion-text placeholder:text-notion-muted focus:border-notion-accent focus:outline-none"
-                  />
-                </label>
-                <label className="block">
-                  <span className="mb-0.5 block text-[0.625rem] text-notion-secondary">
-                    Source ID (например wp:post:42 или wp:front_page)
-                  </span>
-                  <input
-                    type="text"
-                    value={sourceId}
-                    onChange={(e) => setSourceId(e.target.value)}
-                    placeholder="wp:post:1"
-                    className="w-full rounded-[4px] border border-notion-border bg-notion-bg px-2 py-1 font-mono text-[0.6875rem] text-notion-text focus:border-notion-accent focus:outline-none"
-                  />
-                </label>
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                <p className="text-[0.625rem] leading-snug text-notion-muted">
-                  Вставляет/обновляет блок <code>&lt;!-- agency-schema-ops:start/end --&gt;</code> в
-                  контенте записи через стандартный WP REST API (нужен CORS и HTTPS для Application
-                  Password).
-                </p>
-                <label className="block">
-                  <span className="mb-0.5 block text-[0.625rem] text-notion-secondary">Site URL</span>
-                  <input
-                    type="url"
-                    autoComplete="off"
-                    value={siteUrl}
-                    onChange={(e) => setSiteUrl(e.target.value)}
-                    placeholder={`https://${projectHost}`}
-                    className="w-full rounded-[4px] border border-notion-border bg-notion-bg px-2 py-1 font-mono text-[0.6875rem] text-notion-text placeholder:text-notion-muted focus:border-notion-accent focus:outline-none"
-                  />
-                </label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <label className="block">
-                    <span className="mb-0.5 block text-[0.625rem] text-notion-secondary">Логин WP</span>
-                    <input
-                      type="text"
-                      autoComplete="off"
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      placeholder="admin"
-                      className="w-full rounded-[4px] border border-notion-border bg-notion-bg px-2 py-1 font-mono text-[0.6875rem] text-notion-text focus:border-notion-accent focus:outline-none"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="mb-0.5 block text-[0.625rem] text-notion-secondary">
-                      Application Password
-                    </span>
-                    <input
-                      type="password"
-                      autoComplete="new-password"
-                      value={appPassword}
-                      onChange={(e) => setAppPassword(e.target.value)}
-                      placeholder="xxxx xxxx ..."
-                      className="w-full rounded-[4px] border border-notion-border bg-notion-bg px-2 py-1 font-mono text-[0.6875rem] text-notion-text focus:border-notion-accent focus:outline-none"
-                    />
-                  </label>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <label className="block">
-                    <span className="mb-0.5 block text-[0.625rem] text-notion-secondary">Тип (REST)</span>
-                    <input
-                      type="text"
-                      value={postType}
-                      onChange={(e) => setPostType(e.target.value)}
-                      placeholder="pages / posts"
-                      className="w-full rounded-[4px] border border-notion-border bg-notion-bg px-2 py-1 font-mono text-[0.6875rem] text-notion-text focus:border-notion-accent focus:outline-none"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="mb-0.5 block text-[0.625rem] text-notion-secondary">ID записи</span>
-                    <input
-                      type="text"
-                      value={postId}
-                      onChange={(e) => setPostId(e.target.value)}
-                      placeholder="42"
-                      className="w-full rounded-[4px] border border-notion-border bg-notion-bg px-2 py-1 font-mono text-[0.6875rem] text-notion-text focus:border-notion-accent focus:outline-none"
-                    />
-                  </label>
-                </div>
-              </div>
-            )}
+            <div className="space-y-1.5">
+              <label className="block">
+                <span className="mb-0.5 block text-[0.625rem] text-notion-secondary">Webhook URL</span>
+                <input
+                  type="url"
+                  autoComplete="off"
+                  value={webhookUrl}
+                  onChange={(e) => setWebhookUrl(e.target.value)}
+                  placeholder={`https://${projectHost}/wp-json/schema-ops/v1/webhook`}
+                  className="w-full rounded-[4px] border border-notion-border bg-notion-bg px-2 py-1 font-mono text-[0.6875rem] text-notion-text placeholder:text-notion-muted focus:border-notion-accent focus:outline-none"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-0.5 block text-[0.625rem] text-notion-secondary">HMAC Secret</span>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  value={hmacSecret}
+                  onChange={(e) => setHmacSecret(e.target.value)}
+                  placeholder="Введите секрет из настроек плагина"
+                  className="w-full rounded-[4px] border border-notion-border bg-notion-bg px-2 py-1 font-mono text-[0.6875rem] text-notion-text placeholder:text-notion-muted focus:border-notion-accent focus:outline-none"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-0.5 block text-[0.625rem] text-notion-secondary">
+                  Source ID (например wp:post:42 или wp:front_page)
+                </span>
+                <input
+                  type="text"
+                  value={sourceId}
+                  onChange={(e) => setSourceId(e.target.value)}
+                  placeholder="wp:post:1"
+                  className="w-full rounded-[4px] border border-notion-border bg-notion-bg px-2 py-1 font-mono text-[0.6875rem] text-notion-text focus:border-notion-accent focus:outline-none"
+                />
+              </label>
+            </div>
 
             <button
               type="button"

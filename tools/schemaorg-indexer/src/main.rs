@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::process;
@@ -10,6 +10,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     let mut input_path: Option<String> = None;
     let mut output_path: Option<String> = None;
+    let mut strip_descriptions = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -21,6 +22,10 @@ fn main() {
             "--output" if i + 1 < args.len() => {
                 output_path = Some(args[i + 1].clone());
                 i += 2;
+            }
+            "--strip-descriptions" => {
+                strip_descriptions = true;
+                i += 1;
             }
             other => {
                 eprintln!("Unknown or incomplete argument: {other}");
@@ -38,10 +43,11 @@ fn main() {
         process::exit(1);
     });
 
-    let vocab = build_vocab_from_jsonld(&raw).unwrap_or_else(|e| {
-        eprintln!("Failed to parse Schema.org JSON-LD: {e}");
-        process::exit(1);
-    });
+    let vocab =
+        build_vocab_from_jsonld_with_options(&raw, strip_descriptions).unwrap_or_else(|e| {
+            eprintln!("Failed to parse Schema.org JSON-LD: {e}");
+            process::exit(1);
+        });
 
     let compact = serde_json::to_string(&vocab).unwrap_or_else(|e| {
         eprintln!("Failed to serialize compact vocab: {e}");
@@ -69,20 +75,27 @@ fn main() {
 
 fn print_usage_and_exit() -> ! {
     eprintln!(
-        "Usage: schemaorg-indexer --input <schemaorg-current-https.jsonld> --output <vocab.json>"
+        "Usage: schemaorg-indexer --input <schemaorg-current-https.jsonld> --output <vocab.json> [--strip-descriptions]"
     );
     process::exit(2);
 }
 
 pub fn build_vocab_from_jsonld(raw: &str) -> Result<SchemaVocab, String> {
+    build_vocab_from_jsonld_with_options(raw, false)
+}
+
+pub fn build_vocab_from_jsonld_with_options(
+    raw: &str,
+    strip_descriptions: bool,
+) -> Result<SchemaVocab, String> {
     let root: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
     let graph = root
         .get("@graph")
         .and_then(Value::as_array)
         .ok_or_else(|| "Missing @graph array".to_string())?;
 
-    let mut types: HashMap<String, TypeDef> = HashMap::new();
-    let mut properties: HashMap<String, PropDef> = HashMap::new();
+    let mut types: BTreeMap<String, TypeDef> = BTreeMap::new();
+    let mut properties: BTreeMap<String, PropDef> = BTreeMap::new();
 
     for entry in graph {
         let Some(obj) = entry.as_object() else {
@@ -95,11 +108,17 @@ pub fn build_vocab_from_jsonld(raw: &str) -> Result<SchemaVocab, String> {
         let entry_types = extract_id_list(obj.get("@type"));
 
         if entry_types.iter().any(|t| t == "rdfs:Class") {
-            let parents = extract_id_list(obj.get("rdfs:subClassOf"))
+            let mut parents: Vec<String> = extract_id_list(obj.get("rdfs:subClassOf"))
                 .into_iter()
                 .map(|s| strip_prefix(&s))
                 .collect();
-            let description = extract_comment(obj.get("rdfs:comment"));
+            parents.sort();
+            parents.dedup();
+            let description = if strip_descriptions {
+                String::new()
+            } else {
+                extract_comment(obj.get("rdfs:comment"))
+            };
             types.insert(
                 short_name,
                 TypeDef {
@@ -108,15 +127,23 @@ pub fn build_vocab_from_jsonld(raw: &str) -> Result<SchemaVocab, String> {
                 },
             );
         } else if entry_types.iter().any(|t| t == "rdf:Property") {
-            let domains = extract_id_list(obj.get("schema:domainIncludes"))
+            let mut domains: Vec<String> = extract_id_list(obj.get("schema:domainIncludes"))
                 .into_iter()
                 .map(|s| strip_prefix(&s))
                 .collect();
-            let ranges = extract_id_list(obj.get("schema:rangeIncludes"))
+            domains.sort();
+            domains.dedup();
+            let mut ranges: Vec<String> = extract_id_list(obj.get("schema:rangeIncludes"))
                 .into_iter()
                 .map(|s| strip_prefix(&s))
                 .collect();
-            let description = extract_comment(obj.get("rdfs:comment"));
+            ranges.sort();
+            ranges.dedup();
+            let description = if strip_descriptions {
+                String::new()
+            } else {
+                extract_comment(obj.get("rdfs:comment"))
+            };
             properties.insert(
                 short_name,
                 PropDef {
@@ -128,8 +155,21 @@ pub fn build_vocab_from_jsonld(raw: &str) -> Result<SchemaVocab, String> {
         }
     }
 
+    // Google Sitelinks Searchbox uses the de-facto `query-input` property on `SearchAction`
+    // which is not formally part of Schema.org RDFa/JSON-LD.
+    if types.contains_key("SearchAction") && !properties.contains_key("query-input") {
+        properties.insert(
+            "query-input".to_string(),
+            PropDef {
+                domains: vec!["SearchAction".to_string()],
+                ranges: vec!["PropertyValueSpecification".to_string(), "Text".to_string()],
+                description: String::new(),
+            },
+        );
+    }
+
     Ok(SchemaVocab {
-        version: "schemaorg-indexed".to_string(),
+        version: "schemaorg-current".to_string(),
         types,
         properties,
     })

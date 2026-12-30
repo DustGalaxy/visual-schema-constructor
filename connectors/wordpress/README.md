@@ -5,7 +5,7 @@
 ## Принцип работы
 1. **Zero-impact на хите**: на фронтенде плагин не обращается к внешнему API и ничего не компилирует — он лишь читает готовый `<script type="application/ld+json">` из локальной таблицы `{$wpdb->prefix}schema_ops_snapshots` по ключу `wp:post:{id}` (или `wp:term:{id}`) и выводит его в `wp_head`.
 2. **Пагинация**: на страницах пагинации (`/page/2/`, `?page=2`) ищет ключ `{source_id}:paged`, чтобы не дублировать скрытые Rich-блоки (например, `FAQPage`) с 1-й страницы.
-3. **Подавление дублей**: отключает стандартный вывод JSON-LD в Yoast SEO, Rank Math и WooCommerce.
+3. **Подавление дублей**: отключает стандартный вывод JSON-LD в Yoast SEO, Rank Math и WooCommerce **только на тех страницах, где есть активный снапшот Agency Schema Ops** (остальные страницы сохраняют свою разметку).
 4. **Автосинхронизация**: при сохранении записи (`save_post`, `woocommerce_update_product`, `acf/save_post`, `edited_term`) отправляет публичные поля в `api-server`, получает актуальный LKG-снапшот и точечно сбрасывает кеш (WP Rocket, LiteSpeed, W3TC, SG Optimizer, WP Super Cache).
 5. **Staging Guard**: блокирует любые исходящие запросы и входящие вебхуки, если `home_url()` не совпадает с `allowed_host` или `wp_get_environment_type() !== 'production'`.
 

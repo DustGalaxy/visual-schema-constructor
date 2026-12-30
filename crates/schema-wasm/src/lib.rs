@@ -10,10 +10,17 @@ pub fn compile_and_validate_json(
     let layers: RawLayers = serde_json::from_str(input_json)
         .map_err(|e| JsValue::from_str(&format!("Invalid input JSON: {e}")))?;
 
-    let vocab = match vocab_json {
-        Some(ref json) => SchemaVocab::from_json_str(json)
-            .map_err(|e| JsValue::from_str(&format!("Invalid vocab JSON: {e}")))?,
-        None => SchemaVocab::minimal_builtin(),
+    let custom_vocab = match vocab_json {
+        Some(ref json) => Some(
+            SchemaVocab::from_json_str(json)
+                .map_err(|e| JsValue::from_str(&format!("Invalid vocab JSON: {e}")))?,
+        ),
+        None => None,
+    };
+    let vocab: &SchemaVocab = match custom_vocab {
+        Some(ref v) => v,
+        None => SchemaVocab::full_schemaorg()
+            .map_err(|e| JsValue::from_str(&format!("Failed to load built-in vocab: {e}")))?,
     };
 
     let rules = match rules_json {
@@ -23,7 +30,7 @@ pub fn compile_and_validate_json(
             .map_err(|e| JsValue::from_str(&format!("Failed to load default rules: {e}")))?,
     };
 
-    let outcome = compile_and_validate(layers, &vocab, &rules)
+    let outcome = compile_and_validate(layers, vocab, &rules)
         .map_err(|e| JsValue::from_str(&format!("Compile error: {e}")))?;
 
     serde_json::to_string(&outcome)
@@ -32,8 +39,7 @@ pub fn compile_and_validate_json(
 
 #[wasm_bindgen]
 pub fn get_builtin_vocab_json() -> Result<String, JsValue> {
-    serde_json::to_string(&SchemaVocab::minimal_builtin())
-        .map_err(|e| JsValue::from_str(&format!("Serialization error: {e}")))
+    Ok(SchemaVocab::full_schemaorg_json().to_string())
 }
 
 #[wasm_bindgen]

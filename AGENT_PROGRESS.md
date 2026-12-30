@@ -1,67 +1,82 @@
 # Agent Progress
 
-- **Updated**: 2026-12-22 10:58
-- **Branch / Head**: `master` (`72d1199` — `test(qa): add automated user-scenario tests for api-server and web`)
-- **Working Tree**: uncommitted QA bug fixes across `crates/schema-core` (`domain/types.rs`, `merge/mod.rs`), `crates/api-server` (`application/mod.rs`, `adapters/http.rs`, `tests/user_scenarios.rs`), `apps/web` (`api/apiClient.ts`, `domain/presets.ts`, `state/useApiSync.ts`, `state/useSchemaWorkspace.ts`, `components/HeaderBar.tsx`, `components/ReleasesPanel.tsx`, `App.tsx`, `__tests__/userScenarios.test.ts`, `tsconfig.tsbuildinfo`), plus rebuilt WASM pkg and updated `AGENT_PROGRESS.md`.
+- **Updated**: 2026-12-30 15:07
+- **Branch / Head**: `master` (`6265d99` — `chore: add Apache License 2.0`), synced with `origin/master`, `standalone-local`, and `origin/standalone-local` (tag `v0.1.0` at `5900365`)
+- **Working Tree**: clean (only `AGENT_PROGRESS.md` updated by this checkpoint)
 - **Verification**:
-  - `cargo fmt --all -- --check` — passed
-  - `cargo clippy --workspace --all-targets --offline -- -D warnings` — passed (0 warnings)
-  - `cargo test --workspace --offline` — passed (51/51 tests across `api-server`, `arch-check`, `schema-core`, `schemaorg-indexer`)
-  - `npm run wasm:build` (`apps/web`) — passed
-  - `npm test` (`apps/web`, Vitest) — passed (5/5 tests)
-  - `npm run build` (`apps/web`) — passed (`tsc -b && vite build`)
-  - `npm run arch:check` (`apps/web`) — passed (0 violations, 33 modules)
+  - `npm test` (`apps/web-standalone`) — passed (19/19 tests: `standalone.test.ts` 11, `userScenarios.test.ts` 8)
+  - `npm run build` (`apps/web-standalone`) — passed (`tsc -b && vite build`)
+  - `npm run arch:check` (`apps/web-standalone`) — passed (0 violations, 42 modules, 132 dependencies)
+  - GitHub Pages deploy (`deploy-standalone-pages.yml` on `master`) — succeeded (`https://dustgalaxy.github.io/visual-schema-constructor/`, HTTP 200)
+  - GitHub Release `v0.1.0` — published (`agency-schema-ops-standalone-v0.1.0.zip`)
+  - GitHub License detection — `Apache License 2.0` (`apache-2.0`)
 
 ## Current State & Environment
-- **Architecture**: Rust workspace (`schema-core`, `schema-wasm`, `api-server`, `drift-monitor`, `schemaorg-indexer`, `arch-check`) + React/Vite/Tailwind Control Plane (`apps/web`) + WordPress PHP 8.1+ plugin (`connectors/wordpress/agency-schema-ops/`).
-- **Guardrails**: Unidirectional `schema-core` layers (`emit -> validate -> merge -> normalize -> domain`), hexagonal `api-server` (`adapters -> application -> domain`), zero `unwrap`/`expect`/`panic` in production code, enforced by `arch-lint` + `arch-check` + `clippy -D warnings` + `cargo-deny`.
-- **Docker Dev Sandbox**: `docker-compose.yml` runs PostgreSQL 16 (`5433`, user/db `schemaops`), WordPress PHP 8.2 (`http://127.0.0.1:8090`, admin `admin/admin123`), MariaDB 10.11 (`wp-db`), and Adminer (`http://127.0.0.1:8082`).
-- **Host Daemons**: `api-server` (`http://127.0.0.1:8080`, `DATABASE_URL=postgres://schemaops:schemaops@127.0.0.1:5433/schemaops`, `DEV_MODE=1`) and Vite (`http://127.0.0.1:5173`).
+- **Live App**: [https://dustgalaxy.github.io/visual-schema-constructor/](https://dustgalaxy.github.io/visual-schema-constructor/) (auto-deployed from `master` on changes to `apps/web-standalone/**`).
+- **Public Repo**: [https://github.com/DustGalaxy/visual-schema-constructor](https://github.com/DustGalaxy/visual-schema-constructor) (`Apache-2.0`, Release `v0.1.0`).
+- **Primary Active App**: `apps/web-standalone/` — API-free local-first React 19 + Vite 6 + Tailwind v4 + Monaco + prebuilt Rust WASM (`src/wasm/pkg/*`). Persists projects/history in `localStorage` and `.schemaops.json`; supports `siteMode: 'static' | 'cms'` and optional dual WordPress push (15-min in-memory session only).
+- **Other Workspace Parts**: Rust workspace (`crates/schema-core`, `crates/schema-wasm`, `crates/api-server`, `crates/drift-monitor`, `crates/schemaorg-indexer`, `crates/arch-check`), full API-connected UI (`apps/web`), and WordPress plugin (`connectors/wordpress/agency-schema-ops/`).
+- **Local Dev**: `npm --prefix apps/web-standalone run dev -- --host 127.0.0.1 --port 5174` (currently running on `http://127.0.0.1:5174/`).
 
 ## Completed in This Cycle
-- **Double-slash `//` URL fix (`crates/schema-core` + WASM)**: Updated `NormalizedUrl::sanitize_url` (`crates/schema-core/src/domain/types.rs`) to collapse consecutive `/` in URL paths and expanded `normalize_field_value` (`crates/schema-core/src/merge/mod.rs`) to normalize `logo` and `image` alongside `url`, `embedUrl`, and `@id`; added unit tests and rebuilt `apps/web/src/wasm/pkg` via `npm run wasm:build`.
-- **`GET /override` endpoint & reload persistence**: Added `AppService::get_override` (`crates/api-server/src/application/mod.rs`), wired `GET /api/v1/projects/{project_id}/entities/{entity_id}/override` (`crates/api-server/src/adapters/http.rs`), added `scenario_5_get_and_put_url_override_persistence` (`crates/api-server/tests/user_scenarios.rs`), and added `getOverride` (`apps/web/src/api/apiClient.ts`) hydrated in `loadProject` and `selectEntity` (`apps/web/src/state/useApiSync.ts`, `useSchemaWorkspace.ts`, `App.tsx`).
-- **Template publish priority mismatch fix (`apps/web/src/state/useApiSync.ts`)**: Updated `dedupeTemplates` to prefer higher `priority` (tie-breaking by `updated_at`), synced `templatePriorityRef` in `loadProject` and `createProjectFromBlueprint`, and queried `listTemplates` in `publishWorkspace` so every publish assigns `maxPriority + 1`.
-- **Blueprint host substitution & disabled `Опубликовать` on `blocked`**: Exported `replaceHostDeep` (`apps/web/src/domain/presets.ts`) and applied it during `createProjectFromBlueprint` (plus deriving `entity_type` from `matchRule`); disabled `Опубликовать` with tooltip in `HeaderBar.tsx` and `ReleasesPanel.tsx` when `compileOutcome?.status === 'blocked'`; added `replaceHostDeep` regression test (`apps/web/src/__tests__/userScenarios.test.ts`).
+- **Standalone Local-First App (`apps/web-standalone/`)**: Built API-free version with `localStorage`, `.schemaops.json` export/import, local LKG/Diff/Rollback, dual direct WP push (HMAC plugin webhook + WP REST API with 15-min in-memory TTL), and scoped CORS headers in `connectors/wordpress/agency-schema-ops/includes/class-webhook.php`.
+- **Notion Light/Dark Redesign & Custom UI Primitives**:
+  - Added `NotionSelect.tsx` (portal popover matching `Файл ⌄`, keyboard nav, Escape/outside-click/scroll close) and replaced all 10 native `<select>` controls (`0` remaining).
+  - Added `OverlayScrollArea.tsx` (0px-width floating overlay scrollbar with drag support & `.scrollbar-none`) and applied it to `LayerSidebar`, `PropertyInspector`, `VariablesPanel`, `ReleasesPanel`, and `OutputPanel`.
+  - Added `useTypographySettings.ts` (independent UI `12–18px` / code `10–20px`), `usePanelLayout.ts` (resizable splitters + `matchMedia`/`ResizeObserver` `< 960px` drawer mode with labeled `Слои` / `JSON` toggles).
+- **UX, Data & Bug Fixes (verified across 3-persona browser QA + 3 fix iterations)**:
+  - Added `variablesModel.ts` and upgraded `VariablesPanel.tsx` to `Поля | JSON` visual editor.
+  - Added full workspace state snapshot (`SnapshotWorkspaceState`) in `localProject.ts`, `useLocalProjects.ts`, and `App.tsx` so rollback restores editor fields, and switched `ReleasesPanel.tsx` to synchronous live diff with automatic `prev → latest` selection.
+  - Fixed `$repeat` nested block editing (`repeat_template` path in `PropertyInspector.tsx` + resilient fallback in `blockTree.ts`) and added step-by-step non-coder loop docs + missing-list warning (`LayerGuideModal.tsx`, `PropertyInspector.tsx`).
+  - Fixed stale `setPageUrl` clobbering new project variables/domains (`useSchemaWorkspace.ts`, `App.tsx`), auto-generated `@id` on imported JSON-LD (`importJsonLd.ts`), matched diagnostics without `node_id` by `@type` (`blockTree.ts`), removed bare container keys from `{{ }}` picker (`vocabHelpers.ts`), converted sidebar `+` popovers to click-controlled state (`LayerSidebar.tsx`), made `Проверка (N)` collapsible (`OutputPanel.tsx`), and added 2-step `Удалить текущий проект` in `HeaderBar.tsx`.
+- **Rebrand, SEO, Self-Schema & Release**:
+  - Rebranded UI & title to **Visual Schema Constructor (VSC)** (`HeaderBar.tsx`, `LayerGuideModal.tsx`, `index.html`).
+  - Added meta `description`, `robots`, `canonical`, adaptive `theme-color`, Open Graph, `<noscript>`, `public/favicon.svg`, `public/robots.txt`, `public/sitemap.xml` (removed unused Twitter Card tags in `0c34468`).
+  - Compiled & validated VSC's own `WebSite` + `Service` + `FAQPage` (`$repeat`) JSON-LD via the app's WASM engine (`status: emitted`, `0` errors) and embedded it into `apps/web-standalone/index.html`.
+  - Created public GitHub repo `DustGalaxy/visual-schema-constructor`, merged `standalone-local` → `master`, enabled GitHub Pages, published Release `v0.1.0` with portable `.zip`, and added `Apache License 2.0` (`LICENSE`, `package.json`).
 
 ## Dead Ends / What Didn't Work
-- **Host Port `5432`**: Already occupied by `auto_seo_postgres`; mapped `schemaops-postgres` to host port `5433`.
-- **Hardcoded `/wp-json/` webhook URL**: Fails on WordPress Plain permalinks; fixed by emitting `rest_url('schema-ops/v1/webhook')`.
-- **Plaintext keys on reload**: `GET /api/v1/projects` omits `api_key`/`hmac_secret` by design; resolved with `rotate-credentials` + `sessionStorage`.
-- **Sandboxed `cargo test`/`clippy` & `wasm-pack` on Windows**: `link.exe` (MSVC linker) and cached `wasm-bindgen-cli` are outside the sandbox; run these commands with `BypassSandbox: true`.
+- **CSS-styled native `<select>` dropdowns**: Chromium/Windows still rendered native OS popups and double arrows until `select::picker-icon` was hidden; ultimately replaced all 10 `<select>` tags with portal-based `NotionSelect`.
+- **Hover-only sidebar `+` menus**: `group-focus-within` + `blur()` did not close menus while pointer stayed hovered; replaced with explicit React `openAddMenu` state.
+- **GitHub Pages `standalone-local` duplicate trigger**: Pushing both `master` and `standalone-local` triggers two workflow runs, and the `standalone-local` run fails GitHub Pages branch protection (only `master` is allowed). Consider removing `standalone-local` from `.github/workflows/deploy-standalone-pages.yml`.
+- **PowerShell `Compress-Archive` in sandbox**: Fails with `Write-Progress` host error; used `[System.IO.Compression.ZipFile]::CreateFromDirectory(...)`.
+- **`WebApplication` / `alternateName` in built-in WASM vocab**: Rejected by `schema_core`; compiled VSC's self-schema using supported `WebSite` + `Service` + `FAQPage` (`0` errors).
 
 ## Key Files to Know
-- `crates/schema-core/src/domain/types.rs` — `NormalizedUrl::sanitize_url` (collapses `//` in paths)
-- `crates/schema-core/src/merge/mod.rs` — `normalize_field_value` (`url`, `embedUrl`, `@id`, `logo`, `image`)
-- `crates/api-server/src/application/mod.rs` — `AppService`, `WorkspaceStore`, `WebhookDispatcher`, publish/LKG/rollback/override/ingest
-- `crates/api-server/src/adapters/webhook_push.rs` — Async `TcpStream` HTTP/1.1 HMAC webhook pusher
-- `crates/api-server/src/adapters/dev_trace.rs` — Ring-buffer HTTP trace middleware (`DevTraceStore`)
-- `crates/api-server/tests/user_scenarios.rs` — 5 automated Rust E2E user-scenario tests
-- `connectors/wordpress/agency-schema-ops/agency-schema-ops.php` — WordPress plugin entrypoint (`includes/class-*.php`)
-- `apps/web/src/domain/presets.ts` — `BLUEPRINT_PRESETS` and `replaceHostDeep`
-- `apps/web/src/state/useApiSync.ts` — API sync, project hydration, priority tracking, override loading, entity selector, `sessionStorage` credential cache
-- `apps/web/src/components/ReleasesPanel.tsx` — Publish, LKG rollback, Diff, entity picker, connector keys & rotation
-- `apps/web/src/components/DevModeDrawer.tsx` — Bottom Dev Mode drawer (API traces, PostgreSQL inspector, Docker links)
-- `apps/web/src/__tests__/userScenarios.test.ts` — 5 Vitest user-scenario & regression tests
+- `apps/web-standalone/src/components/NotionSelect.tsx` — Unified portal dropdown replacing all native `<select>` elements
+- `apps/web-standalone/src/components/OverlayScrollArea.tsx` — Zero-width floating overlay scrollbar with pointer drag
+- `apps/web-standalone/src/components/VariablesPanel.tsx` — Visual `Поля | JSON` variable editor (`siteMode`-aware)
+- `apps/web-standalone/src/domain/variablesModel.ts` — Pure dot-key variable parser/updater/deleter preserving arrays
+- `apps/web-standalone/src/components/PropertyInspector.tsx` — Inline block/field editor, `@id` ↔ inline block toggle, `$repeat` template editing, format validation
+- `apps/web-standalone/src/components/ReleasesPanel.tsx` — Local `LKG` releases, live auto-diff, full rollback, dual 15-min WP push
+- `apps/web-standalone/src/components/LayerSidebar.tsx` — `GLOBAL → TEMPLATES → OVERRIDES` tree with click-controlled `+` popovers and empty states
+- `apps/web-standalone/src/components/OutputPanel.tsx` — Compiled JSON-LD / `<script>` / `Релизы` + collapsible `Проверка (N)` + upright collapsed rail
+- `apps/web-standalone/src/components/LayerGuideModal.tsx` — Plain-language 4-tab help center including `$repeat` walkthrough
+- `apps/web-standalone/src/state/useSchemaWorkspace.ts` — Workspace state, WASM compile (active + inactive templates), diagnostic jump/quick-add
+- `apps/web-standalone/src/state/useLocalProjects.ts` — `localStorage` project store, `SnapshotWorkspaceState` capture & full rollback, `deleteProject`
+- `apps/web-standalone/index.html` — VSC SEO metadata, Open Graph, and WASM-compiled self-JSON-LD
+- `.github/workflows/deploy-standalone-pages.yml` — Automated GitHub Pages build, test, and deploy workflow
 
 ## Next Cycle Options
-1. **(Recommended) Integrate WP Discovery into UI Variable Picker & Template Matcher** — Fetch `GET /api/v1/projects/{id}/discovery` so detected WP `post_types` and WC/ACF fields populate the UI automatically.
-2. **Re-run Manual Exploratory QA & Commit Pending Fixes** — Restart host `api-server` + Vite with the new build, re-verify Scenario 2 end-to-end in browser, and commit the QA bug-fix batch.
-3. **Cloudflare Worker Connector (`connectors/cloudflare-worker/`)** — Edge KV snapshot cache keyed by normalized URL + `HTMLRewriter` `<script>` injection.
+1. **(Recommended) Обработка независимого отзыва** — Triage all items from the external review into quick wins, UX fixes, and backlog items; verify fixes with Vitest + live browser checks before deploying to GitHub Pages.
+2. **Release `v0.1.1` / CI Cleanup** — Remove duplicate `standalone-local` branch trigger from `.github/workflows/deploy-standalone-pages.yml`, add unit test for `deleteProject`, and tag a patch release after applying feedback.
+3. **Sync Standalone Polish or Extend Capabilities** — Expand built-in vocab/types (e.g. `WebApplication`, `SoftwareApplication`, `alternateName`) in `crates/schema-core` + rebuild WASM, or backport standalone UI improvements to `apps/web`.
 
 ## Open Questions / Blockers
-- None (all 4 QA bugs fixed and verified; changes are currently uncommitted in the working tree).
+- Waiting for the independent review feedback to process in the next session.
+- Minor cleanup pending: `.github/workflows/deploy-standalone-pages.yml` still lists `standalone-local` alongside `master`, causing a harmless failed duplicate run on `standalone-local` pushes.
 
 ---
 
 ## Recent History (Last 3–5 Cycles)
+### 2026-12-22 — QA Bug Fixes & WP Discovery UI (`master` `5309864`)
+- Fixed double-slash `//` URL normalization in `crates/schema-core`, added `GET /override` endpoint and reload persistence, fixed template publish priority mismatch, and added `replaceHostDeep` + blocked-state button guards.
+- Integrated WP Discovery UI into `apps/web` and redesigned `apps/web` in Notion Light/Dark with `light-dark()` tokens and WCAG AA contrast.
+
 ### 2026-12-15 — Slice 1.5 (WordPress Connector, Webhook Push, Dev Mode & QA)
-- Added `0002_connector_discovery.sql`, `verify_api_key`, `ConnectorDiscovery`, `build_signed_webhook_payload`, and authenticated connector routes (`/discovery`, `/ingest`, `/snapshots`) with HMAC-SHA256 + `allowed_host` Staging Guard.
-- Built WordPress plugin (`connectors/wordpress/agency-schema-ops/`) with local snapshot cache, `wp_head` renderer, Yoast/Rank Math/WC deduplicator, save hooks, incoming REST webhook, cache purgers, Discovery, and Bulk Push.
-- Added `HttpWebhookDispatcher`, `DevTraceStore` + `DevModeDrawer.tsx`, real WP entity selector, `POST /api/v1/projects/{id}/rotate-credentials`, and `sessionStorage` credential caching.
-- Added 4 Rust E2E tests and 4 Vitest tests; manual QA surfaced 4 Critical/High bugs (fixed in current cycle).
+- Added `0002_connector_discovery.sql`, `verify_api_key`, `ConnectorDiscovery`, `build_signed_webhook_payload`, and authenticated connector routes with HMAC-SHA256 + `allowed_host` Staging Guard.
+- Built WordPress plugin (`connectors/wordpress/agency-schema-ops/`), `HttpWebhookDispatcher`, `DevModeDrawer.tsx`, credential rotation, and 9 automated E2E/unit tests.
 
 ### 2026-12-14 — Slice 1.1–1.4 (Core, Control Plane UI, API Server, LKG)
 - Built Rust `schema-core` + `schema-wasm` with 3-level merge, normalizers, Pre-publish Gate, XSS-safe `<script>` emitter, and strict `arch-lint`/`cargo-deny`/`bolero`/`cargo-mutants` guardrails.
-- Built React/Vite Control Plane (`apps/web`) with unified vertical Explorer, Yoast-style variable chips, Russian field tooltips, multi-template management, and Blueprint cloning.
-- Built `crates/api-server` (`Axum` + `SQLx`/PostgreSQL + `InMemoryStore`) with immutable snapshots, LKG pointers, line diff, and 1-click rollback.
+- Built React/Vite Control Plane (`apps/web`) and `crates/api-server` (`Axum` + `SQLx`/PostgreSQL + `InMemoryStore`) with immutable snapshots, LKG pointers, line diff, and 1-click rollback.

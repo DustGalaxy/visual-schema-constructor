@@ -66,6 +66,13 @@ export function getPropertiesForType(
   const ancestors = collectAncestors(schemaType, vocab);
   const typeRule = rules?.types[schemaType];
   const requiredSet = new Set(typeRule?.required ?? []);
+  for (const group of typeRule?.required_any_of ?? []) {
+    if (group.length > 0 && !group.some((field) => existing.has(field))) {
+      for (const field of group) {
+        requiredSet.add(field);
+      }
+    }
+  }
   const recommendedSet = new Set(typeRule?.recommended ?? []);
 
   const suggestions: PropertySuggestion[] = [];

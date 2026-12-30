@@ -1,5 +1,3 @@
-use std::collections::{HashMap, HashSet};
-
 use serde_json::Value;
 
 use crate::domain::{Diagnostic, GateLayer, GateStatus, RuleSet, SchemaVocab, Severity};
@@ -77,7 +75,6 @@ fn validate_graph(
         .map(Vec::as_slice)
         .unwrap_or(&[]);
 
-    let mut id_refs: HashMap<String, Vec<String>> = HashMap::new();
     for node in nodes {
         let Some(obj) = node.as_object() else {
             diagnostics.push(Diagnostic {
@@ -141,12 +138,6 @@ fn validate_graph(
             }
         }
 
-        if let Some(ref nid) = node_id {
-            let mut refs = Vec::new();
-            collect_id_refs(node, nid, &mut refs);
-            id_refs.insert(nid.clone(), refs);
-        }
-
         for ty in &types {
             if let Some(rule) = rules.types.get(ty) {
                 for req in &rule.required {
@@ -159,6 +150,21 @@ fn validate_graph(
                             field: Some(req.clone()),
                             message: format!(
                                 "Google Rich Results requires '{req}' for type '{ty}'"
+                            ),
+                        });
+                    }
+                }
+                for group in &rule.required_any_of {
+                    if !group.is_empty() && !group.iter().any(|field| obj.contains_key(field)) {
+                        diagnostics.push(Diagnostic {
+                            layer: GateLayer::RichResults,
+                            severity: Severity::Error,
+                            code: "RR_MISSING_REQUIRED".to_string(),
+                            node_id: node_id.clone(),
+                            field: group.first().cloned(),
+                            message: format!(
+                                "Google Rich Results requires at least one of [{}] for type '{ty}'",
+                                group.join(", ")
                             ),
                         });
                     }
@@ -181,17 +187,6 @@ fn validate_graph(
         }
 
         check_price_sanity(node, &node_id, previous_price, &mut diagnostics);
-    }
-
-    if let Some(cycle_id) = detect_cycle(&id_refs) {
-        diagnostics.push(Diagnostic {
-            layer: GateLayer::SchemaCore,
-            severity: Severity::Error,
-            code: "ID_CYCLE".to_string(),
-            node_id: Some(cycle_id.clone()),
-            field: Some("@id".to_string()),
-            message: format!("Cyclic @id reference detected involving '{cycle_id}'"),
-        });
     }
 
     (compute_status(&diagnostics), diagnostics)
@@ -264,70 +259,6 @@ fn extract_types(val: Option<&Value>) -> Vec<String> {
     }
 }
 
-fn collect_id_refs(val: &Value, own_id: &str, out: &mut Vec<String>) {
-    match val {
-        Value::Object(obj) => {
-            if let Some(id_str) = obj.get("@id").and_then(Value::as_str) {
-                if obj.len() == 1 && id_str != own_id {
-                    out.push(id_str.to_string());
-                    return;
-                }
-                if id_str != own_id && !obj.contains_key("@type") {
-                    out.push(id_str.to_string());
-                }
-            }
-            for (k, v) in obj {
-                if k != "@id" {
-                    collect_id_refs(v, own_id, out);
-                }
-            }
-        }
-        Value::Array(arr) => {
-            for item in arr {
-                collect_id_refs(item, own_id, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn detect_cycle(graph: &HashMap<String, Vec<String>>) -> Option<String> {
-    let mut state: HashMap<&str, u8> = HashMap::new();
-
-    fn dfs<'a>(
-        node: &'a str,
-        graph: &'a HashMap<String, Vec<String>>,
-        state: &mut HashMap<&'a str, u8>,
-    ) -> Option<String> {
-        state.insert(node, 1);
-        if let Some(neighbors) = graph.get(node) {
-            for next in neighbors {
-                match state.get(next.as_str()).copied().unwrap_or(0) {
-                    1 => return Some(next.clone()),
-                    0 if graph.contains_key(next.as_str()) => {
-                        if let Some(found) = dfs(next.as_str(), graph, state) {
-                            return Some(found);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        state.insert(node, 2);
-        None
-    }
-
-    let keys: HashSet<&str> = graph.keys().map(String::as_str).collect();
-    for k in keys {
-        if state.get(k).copied().unwrap_or(0) == 0 {
-            if let Some(cyc) = dfs(k, graph, &mut state) {
-                return Some(cyc);
-            }
-        }
-    }
-    None
-}
-
 fn check_price_sanity(
     val: &Value,
     node_id: &Option<String>,
@@ -338,14 +269,14 @@ fn check_price_sanity(
         Value::Object(obj) => {
             if let Some(price_val) = obj.get("price") {
                 match normalize_price(price_val) {
-                    Some(p) if p <= 0.0 => {
+                    Some(p) if p < 0.0 => {
                         diagnostics.push(Diagnostic {
                             layer: GateLayer::SecuritySanity,
                             severity: Severity::Error,
                             code: "SANITY_INVALID_PRICE".to_string(),
                             node_id: node_id.clone(),
                             field: Some("price".to_string()),
-                            message: format!("Price must be > 0, got {p}"),
+                            message: format!("Price must be >= 0, got {p}"),
                         });
                     }
                     Some(p) => {
@@ -471,7 +402,7 @@ mod tests {
                         "offers": [
                             {
                                 "@type": "Offer",
-                                "price": 0,
+                                "price": -5,
                                 "priceCurrency": "USD",
                                 "bogusProp": "bad"
                             },
@@ -497,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn id_cycle_through_array_ref_detected() {
+    fn mutual_id_references_are_allowed() {
         let doc: GraphDocument = serde_json::from_value(json!({
             "nodes": [
                 {
@@ -524,10 +455,222 @@ mod tests {
         }))
         .unwrap();
 
-        let ValidationOutcome::Blocked { diagnostics, .. } = validate_doc(doc, None) else {
-            unreachable!("expected Blocked on cycle");
+        let ValidationOutcome::Passed(vg) = validate_doc(doc, None) else {
+            unreachable!("mutual @id references should be allowed");
         };
-        assert!(diagnostics.iter().any(|d| d.code == "ID_CYCLE"));
+        assert!(!vg.diagnostics().iter().any(|d| d.code == "ID_CYCLE"));
+    }
+
+    #[test]
+    fn free_product_price_zero_is_allowed_and_negative_blocked() {
+        let make_offer = |price: f64| -> GraphDocument {
+            serde_json::from_value(json!({
+                "nodes": [{
+                    "id": "p",
+                    "@id": "https://example.com/#p",
+                    "@type": "Product",
+                    "fields": {
+                        "name": "Free Guide",
+                        "offers": {
+                            "@type": "Offer",
+                            "price": price,
+                            "priceCurrency": "USD"
+                        }
+                    }
+                }]
+            }))
+            .unwrap()
+        };
+
+        let ValidationOutcome::Passed(free_ok) = validate_doc(make_offer(0.0), None) else {
+            unreachable!("price 0 should be allowed for free products");
+        };
+        assert!(!free_ok
+            .diagnostics()
+            .iter()
+            .any(|d| d.code == "SANITY_INVALID_PRICE"));
+
+        let ValidationOutcome::Passed(drop_warn) = validate_doc(make_offer(0.0), Some(100.0))
+        else {
+            unreachable!("price drop to 0 should warn, not block");
+        };
+        assert!(drop_warn
+            .diagnostics()
+            .iter()
+            .any(|d| d.code == "SANITY_PRICE_ANOMALY"));
+
+        let ValidationOutcome::Blocked { diagnostics, .. } = validate_doc(make_offer(-1.0), None)
+        else {
+            unreachable!("negative price must be blocked");
+        };
+        assert!(diagnostics.iter().any(|d| d.code == "SANITY_INVALID_PRICE"));
+    }
+
+    #[test]
+    fn google_rich_results_rules_for_article_org_and_product() {
+        let vocab = SchemaVocab::full_schemaorg().unwrap();
+        let rules = RuleSet::mvp_default().unwrap();
+
+        let run = |doc: GraphDocument| {
+            (RawLayers {
+                global: Some(doc),
+                template: None,
+                override_doc: None,
+                variables: Map::new(),
+                base_host: None,
+                is_paginated: false,
+                previous_price: None,
+            })
+            .merge()
+            .validate(vocab, &rules)
+        };
+
+        // Article and Organization have no required fields in Google Rich Results
+        let article_org: GraphDocument = serde_json::from_value(json!({
+            "nodes": [
+                {
+                    "id": "org",
+                    "@id": "https://example.com/#org",
+                    "@type": "Organization",
+                    "fields": { "description": "Minimal org" }
+                },
+                {
+                    "id": "art",
+                    "@id": "https://example.com/post/#article",
+                    "@type": "Article",
+                    "fields": { "text": "Minimal article body" }
+                }
+            ]
+        }))
+        .unwrap();
+        let ValidationOutcome::Passed(vg) = run(article_org) else {
+            unreachable!("Article and Organization must not be blocked for missing fields");
+        };
+        assert_eq!(vg.status(), GateStatus::Warning);
+        assert!(!vg
+            .diagnostics()
+            .iter()
+            .any(|d| d.code == "RR_MISSING_REQUIRED"));
+
+        // Product with only review (no offers) passes
+        let prod_review: GraphDocument = serde_json::from_value(json!({
+            "nodes": [{
+                "id": "p1",
+                "@id": "https://example.com/#p1",
+                "@type": "Product",
+                "fields": {
+                    "name": "Reviewed Widget",
+                    "review": {
+                        "@type": "Review",
+                        "author": { "@type": "Person", "name": "Alex" }
+                    }
+                }
+            }]
+        }))
+        .unwrap();
+        assert!(matches!(run(prod_review), ValidationOutcome::Passed(_)));
+
+        // Product with only aggregateRating (no offers) passes
+        let prod_rating: GraphDocument = serde_json::from_value(json!({
+            "nodes": [{
+                "id": "p2",
+                "@id": "https://example.com/#p2",
+                "@type": "Product",
+                "fields": {
+                    "name": "Rated Widget",
+                    "aggregateRating": {
+                        "@type": "AggregateRating",
+                        "ratingValue": "4.9",
+                        "reviewCount": 42
+                    }
+                }
+            }]
+        }))
+        .unwrap();
+        assert!(matches!(run(prod_rating), ValidationOutcome::Passed(_)));
+
+        // Product with none of offers / review / aggregateRating is blocked
+        let prod_empty: GraphDocument = serde_json::from_value(json!({
+            "nodes": [{
+                "id": "p3",
+                "@id": "https://example.com/#p3",
+                "@type": "Product",
+                "fields": { "name": "Bare Widget" }
+            }]
+        }))
+        .unwrap();
+        let ValidationOutcome::Blocked { diagnostics, .. } = run(prod_empty) else {
+            unreachable!("Product without offers/review/aggregateRating must be blocked");
+        };
+        assert!(diagnostics.iter().any(|d| d.code == "RR_MISSING_REQUIRED"));
+    }
+
+    #[test]
+    fn full_schemaorg_vocab_supports_general_contractor_hours_area_served_and_review() {
+        let vocab = SchemaVocab::full_schemaorg().unwrap();
+        assert!(vocab.types.len() >= 800, "expected full Schema.org vocab");
+        assert!(vocab.is_known_type("GeneralContractor"));
+        assert!(vocab.is_known_type("RoofingContractor"));
+        assert!(vocab.is_known_type("Review"));
+        assert!(vocab.is_subtype_of("GeneralContractor", "LocalBusiness"));
+        assert!(vocab.is_property_allowed_for_type("areaServed", "Organization"));
+        assert!(vocab.is_property_allowed_for_type("areaServed", "GeneralContractor"));
+        assert!(vocab.is_property_allowed_for_type("opens", "OpeningHoursSpecification"));
+        assert!(vocab.is_property_allowed_for_type("closes", "OpeningHoursSpecification"));
+        assert!(vocab.is_property_allowed_for_type("dayOfWeek", "OpeningHoursSpecification"));
+        assert!(vocab.is_property_allowed_for_type("query-input", "SearchAction"));
+
+        let doc: GraphDocument = serde_json::from_value(json!({
+            "nodes": [{
+                "id": "contractor",
+                "@id": "https://seattle-builders.example/#business",
+                "@type": "GeneralContractor",
+                "fields": {
+                    "name": "Seattle Builders LLC",
+                    "url": "https://seattle-builders.example/",
+                    "telephone": "+1-206-555-0199",
+                    "areaServed": "Seattle, WA",
+                    "address": {
+                        "@type": "PostalAddress",
+                        "streetAddress": "123 Pine St",
+                        "addressLocality": "Seattle",
+                        "addressRegion": "WA",
+                        "postalCode": "98101",
+                        "addressCountry": "US"
+                    },
+                    "openingHoursSpecification": [{
+                        "@type": "OpeningHoursSpecification",
+                        "dayOfWeek": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
+                        "opens": "08:00",
+                        "closes": "18:00"
+                    }],
+                    "review": [{
+                        "@type": "Review",
+                        "author": { "@type": "Person", "name": "Jane Doe" },
+                        "reviewRating": { "@type": "Rating", "ratingValue": "5" }
+                    }]
+                }
+            }]
+        }))
+        .unwrap();
+
+        let outcome = (RawLayers {
+            global: Some(doc),
+            template: None,
+            override_doc: None,
+            variables: Map::new(),
+            base_host: None,
+            is_paginated: false,
+            previous_price: None,
+        })
+        .merge()
+        .validate(vocab, &RuleSet::mvp_default().unwrap());
+
+        let ValidationOutcome::Passed(vg) = outcome else {
+            unreachable!("GeneralContractor with hours, areaServed, and review must pass");
+        };
+        assert_eq!(vg.status(), GateStatus::Pass);
+        assert!(vg.diagnostics().is_empty(), "{:?}", vg.diagnostics());
     }
 
     #[test]
@@ -589,5 +732,36 @@ mod tests {
             .diagnostics()
             .iter()
             .any(|d| d.code == "SANITY_PRICE_ANOMALY"));
+    }
+
+    #[test]
+    fn non_finite_string_prices_are_blocked() {
+        for bad_price in ["NaN", "Infinity", "-Infinity", "inf"] {
+            let doc: GraphDocument = serde_json::from_value(json!({
+                "ir_version": 1,
+                "nodes": [{
+                    "id": "p",
+                    "@id": "https://example.com/#p",
+                    "@type": "Product",
+                    "fields": {
+                        "name": "Widget",
+                        "offers": {
+                            "@type": "Offer",
+                            "price": bad_price,
+                            "priceCurrency": "USD"
+                        }
+                    }
+                }]
+            }))
+            .unwrap();
+
+            let ValidationOutcome::Blocked { diagnostics, .. } = validate_doc(doc, None) else {
+                unreachable!("expected price '{bad_price}' to be blocked");
+            };
+            assert!(
+                diagnostics.iter().any(|d| d.code == "SANITY_INVALID_PRICE"),
+                "expected SANITY_INVALID_PRICE for '{bad_price}', got: {diagnostics:?}"
+            );
+        }
     }
 }

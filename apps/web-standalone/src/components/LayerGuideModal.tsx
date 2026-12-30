@@ -525,15 +525,14 @@ export function LayerGuideModal({
                       админки не нужен, работает защита Staging Guard.
                     </p>
                   </div>
-                  <div className="rounded border border-notion-border bg-notion-elevated p-2">
-                    <div className="font-semibold text-notion-text">
-                      3. WordPress — без плагина (WP REST API)
+                  <div className="rounded border border-dashed border-notion-border bg-notion-elevated/60 p-2 opacity-75">
+                    <div className="font-semibold text-notion-secondary">
+                      3. WordPress — без плагина (WP REST API) · временно отключено
                     </div>
-                    <p className="mt-0.5 text-notion-secondary">
-                      Введите Site URL, логин WP, Application Password и ID записи. Приложение аккуратно
-                      добавит или обновит блок{' '}
-                      <code>&lt;!-- agency-schema-ops:start/end --&gt;</code> в контенте. Требует
-                      HTTPS и разрешённый CORS на стороне сайта.
+                    <p className="mt-0.5 text-notion-muted">
+                      Режим прямой записи в контент через WP REST API находится в доработке и
+                      временно отключён. Используйте копирование <code>&lt;script&gt;</code> или
+                      безопасный push через плагин (HMAC).
                     </p>
                   </div>
                 </div>
@@ -542,8 +541,8 @@ export function LayerGuideModal({
               <div className="flex items-start gap-2 rounded-lg border border-notion-amber-border bg-notion-amber-bg p-3 text-[0.6875rem] leading-snug text-notion-amber">
                 <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <div>
-                  <strong>Безопасность:</strong> любые данные доступа к WordPress (HMAC Secret, логин,
-                  Application Password) хранятся <strong>только в оперативной памяти вкладки не более 15 минут</strong>,
+                  <strong>Безопасность:</strong> любые данные доступа к WordPress (HMAC Secret)
+                  хранятся <strong>только в оперативной памяти вкладки не более 15 минут</strong>,
                   автоматически удаляются по таймеру и никогда не попадают в <code>localStorage</code>{' '}
                   или файл <code>.schemaops.json</code>.
                 </div>
